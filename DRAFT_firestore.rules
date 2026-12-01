@@ -284,7 +284,14 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/users/$(userId))
           && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
 
-        allow update, delete: if false;
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(matchId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
       }
     }
 
@@ -330,7 +337,10 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(entryId)
+        && existing().uid == request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
   }
 }

@@ -35,6 +35,7 @@ interface CommandHubModalProps {
   onSignInGoogle: () => void;
   onSignOut: () => void;
   onUpdateDisplayName: (newName: string) => Promise<void> | void;
+  onResetStatistics?: () => Promise<void> | void;
   onStartDailyChallenge: (mode: GameMode, difficulty: Difficulty, seed: number, dateKey: string) => void;
 }
 
@@ -72,11 +73,14 @@ export default function CommandHubModal({
   onSignInGoogle,
   onSignOut,
   onUpdateDisplayName,
+  onResetStatistics,
   onStartDailyChallenge,
 }: CommandHubModalProps) {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(profile.displayName);
   const [savingName, setSavingName] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
   const [lbModeFilter, setLbModeFilter] = useState<GameMode | 'all'>('all');
   const [lbDiffFilter, setLbDiffFilter] = useState<Difficulty | 'all'>('all');
 
@@ -119,10 +123,25 @@ export default function CommandHubModal({
     }
   };
 
+  const userRankIdx = rankedEntries.findIndex((r) => r.uid === profile.uid);
+  const rankingBadge =
+    userRankIdx >= 0 ? `#${userRankIdx + 1}` : String(rankedEntries.length);
+
+  const handleConfirmResetStats = async () => {
+    if (!onResetStatistics) return;
+    setResetBusy(true);
+    try {
+      await onResetStatistics();
+      setConfirmReset(false);
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
   const tabs: Array<{ id: HubTab; label: string; badge?: string }> = [
     { id: 'profile', label: 'Profil & Daily' },
     { id: 'stats', label: 'Statistik', badge: String(profile.totalGamesWon) },
-    { id: 'ranking', label: 'Ranking', badge: `#${Math.max(1, rankedEntries.findIndex((r) => r.uid === profile.uid) + 1 || rankedEntries.length)}` },
+    { id: 'ranking', label: 'Ranking', badge: rankingBadge },
     { id: 'achievements', label: 'Medali', badge: `${unlockedCount}/10` },
   ];
 
@@ -642,18 +661,63 @@ export default function CommandHubModal({
                 }}
               >
                 <div
-                  className="px-3.5 py-2.5 flex items-center justify-between"
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap"
                   style={{ borderBottom: `1px solid ${theme.ui.panelBorder}` }}
                 >
                   <span className="text-xs font-bold uppercase tracking-wider font-mono">
                     Riwayat Penyelesaian ({matches.length})
                   </span>
-                  <span
-                    className="text-[11px] font-mono"
-                    style={{ color: theme.ui.textSecondary }}
-                  >
-                    Terbaru di atas
-                  </span>
+
+                  {onResetStatistics &&
+                    (profile.totalGamesWon > 0 || matches.length > 0) &&
+                    (!confirmReset ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(true)}
+                        data-testid="hub-reset-stats-btn"
+                        className="min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-transform active:scale-95"
+                        style={{
+                          backgroundColor: theme.ui.panelBg,
+                          color: theme.ui.dangerText,
+                          border: `1px solid ${theme.ui.dangerBg}`,
+                        }}
+                      >
+                        Bersihkan Statistik
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="text-[11px] font-semibold"
+                          style={{ color: theme.ui.dangerText }}
+                        >
+                          Hapus semua statistik?
+                        </span>
+                        <button
+                          type="button"
+                          disabled={resetBusy}
+                          onClick={handleConfirmResetStats}
+                          data-testid="hub-confirm-reset-stats-btn"
+                          className="min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                          style={{
+                            backgroundColor: theme.ui.dangerBg,
+                            color: '#FFFFFF',
+                          }}
+                        >
+                          {resetBusy ? '...' : 'Ya, Bersihkan'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmReset(false)}
+                          className="min-h-[30px] px-2 py-1 rounded-lg text-[11px]"
+                          style={{
+                            backgroundColor: theme.ui.panelBg,
+                            color: theme.ui.textSecondary,
+                          }}
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ))}
                 </div>
 
                 {matches.length === 0 ? (
@@ -661,7 +725,9 @@ export default function CommandHubModal({
                     className="p-6 text-center text-xs"
                     style={{ color: theme.ui.textSecondary }}
                   >
-                    Belum ada riwayat pertandingan selesai. Selesaikan papan Cube 4×4×4 atau Monolith 9×9 untuk mencatat statistik pertamamu!
+                    {isAuthenticated
+                      ? 'Statistik bersih (0 pertandingan). Selesaikan papan Cube 4×4×4 atau Monolith 9×9 untuk mencatat rekor akun Anda!'
+                      : 'Hanya akun yang login yang dicatat statistiknya. Login dengan Google lalu selesaikan permainan untuk menyimpan statistik Anda.'}
                   </div>
                 ) : (
                   <div className="divide-y max-h-60 overflow-y-auto" style={{ borderColor: theme.ui.panelBorder }}>
@@ -854,7 +920,7 @@ export default function CommandHubModal({
                 </div>
               )}
 
-              {/* Ranking List */}
+              {/* Ranking List (Only Logged-In Accounts) */}
               <div
                 className="rounded-xl overflow-hidden divide-y"
                 style={{
@@ -862,7 +928,24 @@ export default function CommandHubModal({
                   border: `1px solid ${theme.ui.panelBorder}`,
                 }}
               >
-                {rankedEntries.map((entry, idx) => {
+                {rankedEntries.length === 0 ? (
+                  <div
+                    data-testid="leaderboard-empty-state"
+                    className="p-6 text-center text-xs space-y-1.5"
+                    style={{ color: theme.ui.textSecondary }}
+                  >
+                    <div
+                      className="font-bold text-sm"
+                      style={{ color: theme.ui.textPrimary }}
+                    >
+                      Belum Ada Data Ranking
+                    </div>
+                    <p>
+                      Data statistik dummy telah dibersihkan. Hanya akun yang login dengan Google dan menyelesaikan permainan yang tercatat di Papan Ranking Global.
+                    </p>
+                  </div>
+                ) : (
+                  rankedEntries.map((entry, idx) => {
                   const rank = idx + 1;
                   const isCurrentUser = entry.uid === profile.uid;
                   const medalColor =
@@ -960,7 +1043,8 @@ export default function CommandHubModal({
                       </div>
                     </div>
                   );
-                })}
+                  })
+                )}
               </div>
             </div>
           )}

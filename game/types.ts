@@ -6,7 +6,7 @@ export type GameThemeId = 'normal' | 'battle' | 'cute';
 
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type CameraPreset = 'iso' | 'top' | 'front';
+export type CameraPreset = 'eye' | 'top' | 'iso';
 
 export type HubTab = 'profile' | 'stats' | 'ranking' | 'achievements';
 

@@ -35,7 +35,7 @@ interface TileVisualNode {
   hitProxyMesh: THREE.Mesh;
   bodyMat: THREE.MeshStandardMaterial;
   frameMat: THREE.MeshStandardMaterial;
-  capMat: THREE.MeshStandardMaterial;
+  capMat: THREE.MeshBasicMaterial;
   baseX: number;
   baseZ: number;
   layerIndex: number;
@@ -109,13 +109,14 @@ export class SudokuSceneManager {
   private raycaster = new THREE.Raycaster();
   private pointerNDC = new THREE.Vector2();
 
-  // Camera transition & zoom state
+  // Camera transition, lock & zoom state
   private cameraTransitionActive = false;
-  private desiredCamPos = new THREE.Vector3(7.2, 6.8, 8.2);
-  private desiredLookTarget = new THREE.Vector3(0, 0.3, 0);
-  private currentPreset: CameraPreset = 'iso';
+  private desiredCamPos = new THREE.Vector3(0, 7.2, 8.2);
+  private desiredLookTarget = new THREE.Vector3(0, -0.25, 0);
+  private currentPreset: CameraPreset = 'eye';
   private zoomLevel = 1.0; // 0.55 .. 2.0 (1.0 = 100% ideal fit)
   private isDockCollapsed = false;
+  private positionLocked = false;
 
   // Zero-GC Particle Ring Buffer
   private particleMesh: THREE.InstancedMesh;
@@ -200,19 +201,21 @@ export class SudokuSceneManager {
     ).texture;
     pmremGenerator.dispose();
 
-    // 4. Camera & OrbitControls
-    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 140);
-    this.camera.position.set(7.5, 6.8, 8.5);
+    // 4. Camera & OrbitControls (Anti-inversion azimuth & polar bounds)
+    this.camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 160);
+    this.camera.position.set(0, 7.5, 8.5);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.07;
+    this.controls.dampingFactor = 0.12;
     this.controls.enablePan = false;
     this.controls.minDistance = 3.4;
-    this.controls.maxDistance = 55;
-    this.controls.zoomSpeed = 1.15;
-    this.controls.maxPolarAngle = Math.PI * 0.48;
-    this.controls.minPolarAngle = 0.12;
+    this.controls.maxDistance = 65;
+    this.controls.zoomSpeed = 1.1;
+    this.controls.maxPolarAngle = Math.PI * 0.46;
+    this.controls.minPolarAngle = 0.22;
+    this.controls.minAzimuthAngle = -Math.PI * 0.42;
+    this.controls.maxAzimuthAngle = Math.PI * 0.42;
     this.controls.addEventListener('start', () => {
       this.cameraTransitionActive = false;
     });
@@ -442,6 +445,7 @@ export class SudokuSceneManager {
     this.cells = cells;
     this.selectedCellId = selectedCellId;
     this.activeLayer = null;
+    this.boardRoot.rotation.y = 0;
 
     // Clear previous tiles
     this.tileNodes.forEach((node) => {
@@ -518,7 +522,7 @@ export class SudokuSceneManager {
       const frameMesh = new THREE.Mesh(this.tileFrameGeo, frameMat);
       group.add(frameMesh);
 
-      // Part 3: Top Ceramic Face Plate
+      // Part 3: Top High-Contrast Ceramic Face Plate (toneMapped: false & glare-free for crisp reading)
       const faceTex = getTileFaceTexture(
         {
           value: cell.value,
@@ -531,11 +535,10 @@ export class SudokuSceneManager {
         },
         this.maxAnisotropy
       );
-      const capMat = new THREE.MeshStandardMaterial({
+      const capMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         map: faceTex,
-        roughness: 0.24,
-        metalness: 0.05,
+        toneMapped: false,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -547,9 +550,9 @@ export class SudokuSceneManager {
       topCapMesh.position.y = 0.156;
       group.add(topCapMesh);
 
-      // Part 4: Front Edge Readout Plaque (visible when viewing Cube layers from low angle)
-      const frontCapMesh = new THREE.Mesh(this.tileFrontCapGeo, capMat);
-      frontCapMesh.position.set(0, 0, 0.385);
+      // Part 4: Front Bevel Accent Trim (no squished duplicate number clutter)
+      const frontCapMesh = new THREE.Mesh(this.tileFrontCapGeo, frameMat);
+      frontCapMesh.position.set(0, 0, 0.383);
       group.add(frontCapMesh);
 
       // Part 5: Dedicated Layer-1 Raycast Collision Box
@@ -709,11 +712,11 @@ export class SudokuSceneManager {
     if (this.mode === 'classic9') {
       return -1.95;
     }
-    const minStep = 0.65;
-    const maxStep = 1.38;
+    // Order layers top-to-bottom: L1 (layerIdx = 0) at TOP, L4 (layerIdx = 3) at BOTTOM
+    const minStep = 0.62;
+    const maxStep = 1.24;
     const step = THREE.MathUtils.lerp(minStep, maxStep, this.currentSpread);
-    const base = -1.75;
-    return base + layerIdx * step;
+    return -0.25 + (1.5 - layerIdx) * step;
   }
 
   /**
@@ -867,9 +870,9 @@ export class SudokuSceneManager {
 
         // Y-axis 3D Vertical Pillar Beam (Cube 4x4x4)
         if (this.mode === 'cube4') {
-          const yBottom = this.computeLayerY(0);
-          const yTop = this.computeLayerY(3);
-          const h = yTop - yBottom + 0.4;
+          const yA = this.computeLayerY(0);
+          const yB = this.computeLayerY(3);
+          const h = Math.abs(yA - yB) + 0.4;
           const pillarBeamMat = new THREE.MeshBasicMaterial({
             color: this.theme.world.beamSelectedHex,
             transparent: true,
@@ -882,7 +885,7 @@ export class SudokuSceneManager {
           );
           pillarBeam.position.set(
             selNode.baseX,
-            (yBottom + yTop) / 2,
+            (yA + yB) / 2,
             selNode.baseZ
           );
           this.beamsGroup.add(pillarBeam);
@@ -1036,7 +1039,7 @@ export class SudokuSceneManager {
     if (!isTitle) {
       this.boardRoot.rotation.y = 0;
     }
-    this.frameCameraForViewport(false);
+    this.frameCameraForViewport(true);
   }
 
   public setDockCollapsed(collapsed: boolean): void {
@@ -1044,12 +1047,22 @@ export class SudokuSceneManager {
     this.setCameraPreset(this.currentPreset, false);
   }
 
+  public setPositionLocked(locked: boolean): void {
+    this.positionLocked = locked;
+    this.controls.enableRotate = !locked;
+    this.controls.enableZoom = !locked;
+  }
+
+  public isPositionLocked(): boolean {
+    return this.positionLocked;
+  }
+
   public getZoomPercent(): number {
     return Math.round(this.zoomLevel * 100);
   }
 
   /**
-   * Computes the ideal 100%-fit camera distance from target for the current viewport aspect & mode
+   * Computes the ideal 100%-fit camera distance from target for the dedicated middle 3D viewport
    */
   private computeIdealCameraDistance(): number {
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
@@ -1058,24 +1071,25 @@ export class SudokuSceneManager {
       this.container.clientHeight || window.innerHeight
     );
     const aspect = width / height;
-    const isPortrait = aspect < 0.88;
 
-    // Adapt vertical FOV for mobile portrait vs desktop
-    const targetFov = isPortrait ? 50 : 42;
+    // Low-distortion architectural FOV (34 deg) prevents fisheye layer inversion on mobile phones
+    const targetFov = 34;
     if (this.camera.fov !== targetFov) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
     }
 
-    if (!isPortrait) {
-      return this.mode === 'cube4' ? 11.2 : 13.8;
-    }
-
-    // Mobile-first portrait calculation based on horizontal FOV so all 4 corners & pillars fit on 360px-430px phones
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
-    const hHalfFov = Math.atan(Math.tan(vFovRad / 2) * aspect);
-    const effectiveRadius = this.mode === 'cube4' ? 4.75 : 7.75;
-    return effectiveRadius / Math.max(0.16, Math.sin(hHalfFov));
+    const vHalfFov = vFovRad / 2;
+    const hHalfFov = Math.atan(Math.tan(vHalfFov) * aspect);
+
+    // Ensure 100% of board width AND height fit comfortably inside the unobstructed canvas viewport
+    const radiusH = this.mode === 'cube4' ? 3.55 : 5.45;
+    const radiusV = this.mode === 'cube4' ? 3.65 : 5.35;
+
+    const distH = radiusH / Math.max(0.14, Math.sin(hHalfFov));
+    const distV = radiusV / Math.max(0.14, Math.sin(vHalfFov));
+    return Math.max(distH, distV);
   }
 
   /**
@@ -1096,7 +1110,6 @@ export class SudokuSceneManager {
       this.controls.maxDistance
     );
 
-    // Preserve current camera direction relative to look target
     const baseSourcePos = this.cameraTransitionActive
       ? this.desiredCamPos
       : this.camera.position;
@@ -1106,7 +1119,7 @@ export class SudokuSceneManager {
 
     _vec3A.subVectors(baseSourcePos, baseTarget);
     if (_vec3A.lengthSq() < 0.001) {
-      _vec3A.set(0.5, 0.65, 0.75);
+      _vec3A.set(0, 0.72, 0.69);
     }
     _vec3A.normalize().multiplyScalar(targetDist);
 
@@ -1120,10 +1133,11 @@ export class SudokuSceneManager {
   }
 
   /**
-   * Resets zoom back to 100% optimal viewport fit
+   * Resets zoom and camera alignment back to 100% optimal eye-level fit
    */
   public resetZoom(): number {
     this.zoomLevel = 1.0;
+    this.boardRoot.rotation.y = 0;
     this.setCameraPreset(this.currentPreset, false);
     const pct = this.getZoomPercent();
     this.callbacks.onZoomChange?.(pct);
@@ -1131,7 +1145,10 @@ export class SudokuSceneManager {
   }
 
   /**
-   * Adaptive Mobile-First Portrait Framing (FR-07) & Camera Preset Transitions
+   * Aligns camera to requested preset:
+   * - 'eye' (LURUS / Default): Straight aligned with user's eyes (zero horizontal skew, rows parallel to screen)
+   * - 'top' (ATAS): Overhead top-down view with slight front bias so layers never invert
+   * - 'iso' (3D): Architectural 3D corner perspective view
    */
   public setCameraPreset(preset: CameraPreset, snap = false): void {
     this.currentPreset = preset;
@@ -1150,46 +1167,33 @@ export class SudokuSceneManager {
       this.controls.maxDistance
     );
 
-    // Offset look target downward on portrait mobile when bottom dock or title card is expanded
-    // so the 3D board sits comfortably in the upper open playfield
-    let targetY = 0.1;
+    let targetY = -0.3;
     if (this.mode === 'cube4') {
-      if (isPortrait) {
-        targetY = this.isTitleShowcase
-          ? -1.85
-          : this.isDockCollapsed
-          ? -0.2
-          : -1.45;
-      } else {
-        targetY = 0.05;
-      }
+      targetY = this.isTitleShowcase && isPortrait ? -1.4 : -0.3;
     } else {
-      // Classic 9x9 board is at y = -1.95
-      if (isPortrait) {
-        targetY = this.isTitleShowcase
-          ? -4.1
-          : this.isDockCollapsed
-          ? -2.15
-          : -3.85;
-      } else {
-        targetY = -1.95;
-      }
+      targetY = this.isTitleShowcase && isPortrait ? -3.4 : -1.95;
     }
 
     this.desiredLookTarget.set(0, targetY, 0);
 
-    if (preset === 'iso') {
-      // On portrait mobile, use a tighter azimuth (0.36 vs 0.54) so square boards fit the narrow screen width
-      const dirX = isPortrait ? 0.36 : 0.54;
-      const dirY = isPortrait ? 0.64 : 0.54;
-      const dirZ = isPortrait ? 0.68 : 0.65;
-      _vec3A.set(dirX, dirY, dirZ).normalize().multiplyScalar(dist);
+    if (preset === 'eye') {
+      // Straight Eye-Level Alignment (azimuth = 0, board rows straight & square with the user's eyes)
+      if (this.mode === 'classic9') {
+        _vec3A.set(0, 0.94, 0.34).normalize().multiplyScalar(dist);
+      } else {
+        _vec3A.set(0, 0.72, 0.69).normalize().multiplyScalar(dist);
+      }
       this.desiredCamPos.copy(this.desiredLookTarget).add(_vec3A);
     } else if (preset === 'top') {
-      this.desiredCamPos.set(0, targetY + dist * 1.02, 0.01);
+      // Overhead view with positive +Z bias so front rows never invert upside-down
+      _vec3A.set(0, 0.96, 0.28).normalize().multiplyScalar(dist);
+      this.desiredCamPos.copy(this.desiredLookTarget).add(_vec3A);
     } else {
-      // Front elevated view
-      _vec3A.set(0, 0.42, 0.91).normalize().multiplyScalar(dist);
+      // 'iso': 3D Isometric perspective view
+      const dirX = isPortrait ? 0.32 : 0.46;
+      const dirY = 0.66;
+      const dirZ = 0.68;
+      _vec3A.set(dirX, dirY, dirZ).normalize().multiplyScalar(dist);
       this.desiredCamPos.copy(this.desiredLookTarget).add(_vec3A);
     }
 
@@ -1226,9 +1230,9 @@ export class SudokuSceneManager {
   }
 
   /**
-   * Smart Pointer Disambiguation (FR-05):
-   * - < 10px tap selects tile
-   * - Drag orbits camera
+   * Smart Pointer Disambiguation & Anti-Wobble Lock (FR-05):
+   * - Respects positionLocked so board never wobbles when locked
+   * - Even when unlocked, suppresses camera orbit during tile taps (< 14px)
    * - Long-press (360ms) or Double-tap opens Radial Number Wheel
    */
   private bindPointerEvents(): void {
@@ -1254,55 +1258,76 @@ export class SudokuSceneManager {
       return null;
     };
 
-    canvas.addEventListener('pointerdown', (e: PointerEvent) => {
-      if (this.isTitleShowcase) return;
-      this.pointerDownPos = { x: e.clientX, y: e.clientY };
-      this.pointerDownTime = performance.now();
-      this.pointerMoved = false;
-      clearLongPress();
+    canvas.addEventListener(
+      'pointerdown',
+      (e: PointerEvent) => {
+        if (this.isTitleShowcase) return;
+        this.pointerDownPos = { x: e.clientX, y: e.clientY };
+        this.pointerDownTime = performance.now();
+        this.pointerMoved = false;
+        clearLongPress();
 
-      // Schedule 360ms long-press check for Radial Wheel
-      const downX = e.clientX;
-      const downY = e.clientY;
-      this.longPressTimer = window.setTimeout(() => {
-        this.longPressTimer = null;
-        if (!this.pointerMoved && !this.isTitleShowcase) {
-          const hitId = raycastCellAt(downX, downY);
-          if (hitId) {
-            const cell = this.cells.find((c) => c.id === hitId);
-            this.callbacks.onSelectCell(hitId);
-            if (cell && !cell.given) {
-              const coords = this.getTileScreenCoords(hitId) || {
-                x: downX,
-                y: downY,
-              };
-              this.callbacks.onOpenRadialWheel(hitId, coords.x, coords.y);
+        const downX = e.clientX;
+        const downY = e.clientY;
+        const hitOnDown = raycastCellAt(downX, downY);
+
+        // Prevent micro-wobble when tapping a tile by keeping rotation paused until drag threshold
+        if (this.positionLocked || hitOnDown) {
+          this.controls.enableRotate = false;
+        }
+
+        // Schedule 360ms long-press check for Radial Wheel
+        this.longPressTimer = window.setTimeout(() => {
+          this.longPressTimer = null;
+          if (!this.pointerMoved && !this.isTitleShowcase) {
+            const hitId = hitOnDown || raycastCellAt(downX, downY);
+            if (hitId) {
+              const cell = this.cells.find((c) => c.id === hitId);
+              this.callbacks.onSelectCell(hitId);
+              if (cell && !cell.given) {
+                const coords = this.getTileScreenCoords(hitId) || {
+                  x: downX,
+                  y: downY,
+                };
+                this.callbacks.onOpenRadialWheel(hitId, coords.x, coords.y);
+              }
             }
           }
-        }
-      }, 360);
-    });
+        }, 360);
+      },
+      { capture: true }
+    );
 
     canvas.addEventListener('pointermove', (e: PointerEvent) => {
       const dx = e.clientX - this.pointerDownPos.x;
       const dy = e.clientY - this.pointerDownPos.y;
-      if (Math.hypot(dx, dy) >= 10) {
+      const dist = Math.hypot(dx, dy);
+      const tapThreshold = this.positionLocked ? 28 : 14;
+      if (dist >= tapThreshold) {
         this.pointerMoved = true;
         clearLongPress();
+        if (!this.positionLocked) {
+          this.controls.enableRotate = true;
+        }
       }
     });
 
     canvas.addEventListener('pointerup', (e: PointerEvent) => {
       clearLongPress();
+      if (!this.positionLocked) {
+        this.controls.enableRotate = true;
+      }
       if (this.isTitleShowcase) return;
 
       const dx = e.clientX - this.pointerDownPos.x;
       const dy = e.clientY - this.pointerDownPos.y;
       const duration = performance.now() - this.pointerDownTime;
+      const tapThreshold = this.positionLocked ? 28 : 14;
 
-      // Short tap disambiguation (< 10px movement, < 360ms duration)
-      if (!this.pointerMoved && Math.hypot(dx, dy) < 10 && duration < 360) {
-        const hitId = raycastCellAt(e.clientX, e.clientY);
+      if (!this.pointerMoved && Math.hypot(dx, dy) < tapThreshold && duration < 420) {
+        const hitId =
+          raycastCellAt(e.clientX, e.clientY) ||
+          raycastCellAt(this.pointerDownPos.x, this.pointerDownPos.y);
         if (hitId) {
           const now = performance.now();
           const isDoubleTap =
@@ -1326,7 +1351,12 @@ export class SudokuSceneManager {
       }
     });
 
-    canvas.addEventListener('pointercancel', clearLongPress);
+    canvas.addEventListener('pointercancel', () => {
+      clearLongPress();
+      if (!this.positionLocked) {
+        this.controls.enableRotate = true;
+      }
+    });
   }
 
   private handleResize(): void {

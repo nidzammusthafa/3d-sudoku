@@ -212,14 +212,30 @@ test('9. Daily 3D Challenge seed generator and global leaderboard merger sort an
         updatedAtMs: 1732920000000,
       },
     ],
-    [],
+    [
+      {
+        entryId: 'local_architect_cube4_master',
+        uid: 'local_architect',
+        displayName: 'Guest Architect',
+        photoURL: '',
+        mode: 'cube4',
+        difficulty: 'master',
+        bestTimeSeconds: 80,
+        score: 5000,
+        hintsUsed: 0,
+        flawless: true,
+        gamesWonInBucket: 1,
+        rankTier: 'Apprentice Drafter',
+        visibility: 'public',
+        updatedAtMs: 1732920000000,
+      },
+    ],
     'cube4',
     'master'
   );
 
-  assert.ok(merged.length >= 2);
+  assert.equal(merged.length, 1, 'Only logged-in accounts must remain in leaderboard');
   assert.equal(merged[0].displayName, 'Cloud Champion');
   assert.equal(merged[0].score, 9999);
-  assert.ok(merged.every((e) => e.mode === 'cube4' && e.difficulty === 'master'));
 });
 

@@ -381,115 +381,12 @@ export function getDailyChallengeInfo(dateStr?: string): {
 }
 
 /**
- * Baseline Architectural Benchmark Leaderboard Records so the Ranking board is rich even before multiple cloud users populate every filter bucket
+ * Benchmark leaderboard is empty — only real logged-in player accounts are displayed
  */
-export const BENCHMARK_LEADERBOARD: LeaderboardEntryData[] = [
-  {
-    entryId: 'bench_kenzo_cube4_master',
-    uid: 'bench_kenzo',
-    displayName: 'Kenzo Tange · Studio',
-    photoURL: '',
-    mode: 'cube4',
-    difficulty: 'master',
-    bestTimeSeconds: 94,
-    score: 3210,
-    hintsUsed: 0,
-    flawless: true,
-    gamesWonInBucket: 18,
-    rankTier: 'Grand Architect',
-    visibility: 'public',
-    source: 'benchmark',
-    updatedAtMs: 1732920000000,
-  },
-  {
-    entryId: 'bench_zaha_classic9_master',
-    uid: 'bench_zaha',
-    displayName: 'Zaha Voxel · Monolith',
-    photoURL: '',
-    mode: 'classic9',
-    difficulty: 'master',
-    bestTimeSeconds: 265,
-    score: 3815,
-    hintsUsed: 0,
-    flawless: true,
-    gamesWonInBucket: 24,
-    rankTier: 'Grand Architect',
-    visibility: 'public',
-    source: 'benchmark',
-    updatedAtMs: 1732915000000,
-  },
-  {
-    entryId: 'bench_nadia_cube4_balanced',
-    uid: 'bench_nadia',
-    displayName: 'Nadia Arsitek · ID',
-    photoURL: '',
-    mode: 'cube4',
-    difficulty: 'balanced',
-    bestTimeSeconds: 88,
-    score: 2442,
-    hintsUsed: 0,
-    flawless: true,
-    gamesWonInBucket: 14,
-    rankTier: 'Voxel Sovereign',
-    visibility: 'public',
-    source: 'benchmark',
-    updatedAtMs: 1732910000000,
-  },
-  {
-    entryId: 'bench_bima_classic9_balanced',
-    uid: 'bench_bima',
-    displayName: 'Cmdr. Bima · Tactical',
-    photoURL: '',
-    mode: 'classic9',
-    difficulty: 'balanced',
-    bestTimeSeconds: 240,
-    score: 2836,
-    hintsUsed: 0,
-    flawless: true,
-    gamesWonInBucket: 11,
-    rankTier: 'Voxel Sovereign',
-    visibility: 'public',
-    source: 'benchmark',
-    updatedAtMs: 1732905000000,
-  },
-  {
-    entryId: 'bench_sora_cube4_calm',
-    uid: 'bench_sora',
-    displayName: 'Sora Pastel · Chime',
-    photoURL: '',
-    mode: 'cube4',
-    difficulty: 'calm',
-    bestTimeSeconds: 62,
-    score: 1880,
-    hintsUsed: 0,
-    flawless: true,
-    gamesWonInBucket: 9,
-    rankTier: 'Master Sculptor',
-    visibility: 'public',
-    source: 'benchmark',
-    updatedAtMs: 1732900000000,
-  },
-  {
-    entryId: 'bench_reza_classic9_calm',
-    uid: 'bench_reza',
-    displayName: 'Reza Pratama · JKT',
-    photoURL: '',
-    mode: 'classic9',
-    difficulty: 'calm',
-    bestTimeSeconds: 195,
-    score: 2055,
-    hintsUsed: 0,
-    flawless: true,
-    gamesWonInBucket: 7,
-    rankTier: 'Spatial Tactician',
-    visibility: 'public',
-    source: 'benchmark',
-    updatedAtMs: 1732895000000,
-  },
-];
+export const BENCHMARK_LEADERBOARD: LeaderboardEntryData[] = [];
 
 /**
- * Merges live Firestore entries, local player records, and benchmark entries,
+ * Merges live Firestore entries from authenticated accounts,
  * deduplicating by entryId and sorting by score DESC, then bestTimeSeconds ASC
  */
 export function mergeLeaderboardEntries(
@@ -500,16 +397,17 @@ export function mergeLeaderboardEntries(
 ): LeaderboardEntryData[] {
   const byId = new Map<string, LeaderboardEntryData>();
 
-  for (const b of BENCHMARK_LEADERBOARD) {
-    byId.set(b.entryId, { ...b, source: 'benchmark' });
-  }
-
+  // Only include local entries if they belong to an authenticated user (never 'local_architect' guest)
   for (const l of localEntries) {
-    byId.set(l.entryId, { ...l, source: 'local' });
+    if (l.uid && l.uid !== 'local_architect') {
+      byId.set(l.entryId, { ...l, source: 'cloud' });
+    }
   }
 
   for (const c of cloudEntries) {
-    byId.set(c.entryId, { ...c, source: 'cloud' });
+    if (c.uid && c.uid !== 'local_architect') {
+      byId.set(c.entryId, { ...c, source: 'cloud' });
+    }
   }
 
   return Array.from(byId.values())

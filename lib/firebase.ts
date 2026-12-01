@@ -10,6 +10,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -187,9 +188,9 @@ export async function ensureCloudUserProfile(
     };
   }
 
-  // Create initial cloud profile merging any guest local progress
+  // Create initial clean cloud profile for this authenticated user (zero guest stats)
   const displayName = sanitizeDisplayName(
-    user.displayName || localFallback?.displayName || 'KUBO Architect'
+    user.displayName || 'KUBO Architect'
   );
   const photoURL = sanitizePhotoURL(user.photoURL || '');
   const payload = {
@@ -197,17 +198,17 @@ export async function ensureCloudUserProfile(
     displayName,
     photoURL,
     preferredTheme,
-    totalGamesWon: Math.max(0, Math.min(1000000, Math.round(localFallback?.totalGamesWon || 0))),
-    cube4Wins: Math.max(0, Math.min(1000000, Math.round(localFallback?.cube4Wins || 0))),
-    classic9Wins: Math.max(0, Math.min(1000000, Math.round(localFallback?.classic9Wins || 0))),
-    flawlessWins: Math.max(0, Math.min(1000000, Math.round(localFallback?.flawlessWins || 0))),
-    currentStreak: Math.max(0, Math.min(100000, Math.round(localFallback?.currentStreak || 0))),
-    bestStreak: Math.max(0, Math.min(100000, Math.round(localFallback?.bestStreak || 0))),
-    totalScore: Math.max(0, Math.min(100000000, Math.round(localFallback?.totalScore || 0))),
-    bestTimeCube4: Math.max(0, Math.min(86400, Math.round(localFallback?.bestTimeCube4 || 0))),
-    bestTimeClassic9: Math.max(0, Math.min(86400, Math.round(localFallback?.bestTimeClassic9 || 0))),
-    totalPlaySeconds: Math.max(0, Math.min(100000000, Math.round(localFallback?.totalPlaySeconds || 0))),
-    lastPlayedDate: String(localFallback?.lastPlayedDate || '').slice(0, 16),
+    totalGamesWon: 0,
+    cube4Wins: 0,
+    classic9Wins: 0,
+    flawlessWins: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    totalScore: 0,
+    bestTimeCube4: 0,
+    bestTimeClassic9: 0,
+    totalPlaySeconds: 0,
+    lastPlayedDate: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -246,6 +247,98 @@ export async function updateCloudUserProfileIdentity(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
+}
+
+export async function resetCloudUserStatistics(params: {
+  user: User;
+  currentProfile: UserProfileData;
+  matches: MatchRecordData[];
+  preferredTheme: GameThemeId;
+}): Promise<UserProfileData> {
+  const { user, currentProfile, matches, preferredTheme } = params;
+  const uid = sanitizeId(user.uid);
+  const userPath = `users/${uid}`;
+  const userRef = doc(db, 'users', uid);
+
+  const displayName = sanitizeDisplayName(
+    currentProfile.displayName || user.displayName || 'KUBO Architect'
+  );
+  const photoURL = sanitizePhotoURL(
+    currentProfile.photoURL || user.photoURL || ''
+  );
+
+  // 1. Delete user's match history records
+  for (const m of matches) {
+    const mId = sanitizeId(m.matchId);
+    const mPath = `users/${uid}/matches/${mId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'matches', mId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, mPath);
+    }
+  }
+
+  // 2. Delete user's leaderboard entries across mode/difficulty buckets
+  const modes: GameMode[] = ['cube4', 'classic9'];
+  const diffs: Difficulty[] = ['calm', 'balanced', 'master'];
+  for (const m of modes) {
+    for (const d of diffs) {
+      const entryId = sanitizeId(`${uid}_${m}_${d}`);
+      const lbPath = `leaderboard/${entryId}`;
+      const lbRef = doc(db, 'leaderboard', entryId);
+      try {
+        const snap = await getDoc(lbRef);
+        if (snap.exists()) {
+          await deleteDoc(lbRef);
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, lbPath);
+      }
+    }
+  }
+
+  // 3. Reset career statistics counters on /users/{uid} to 0 while keeping the logged-in account
+  try {
+    await updateDoc(userRef, {
+      displayName,
+      photoURL,
+      preferredTheme,
+      totalGamesWon: 0,
+      cube4Wins: 0,
+      classic9Wins: 0,
+      flawlessWins: 0,
+      currentStreak: 0,
+      bestStreak: 0,
+      totalScore: 0,
+      bestTimeCube4: 0,
+      bestTimeClassic9: 0,
+      totalPlaySeconds: 0,
+      lastPlayedDate: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+
+  return {
+    ...currentProfile,
+    uid,
+    displayName,
+    photoURL,
+    preferredTheme,
+    totalGamesWon: 0,
+    cube4Wins: 0,
+    classic9Wins: 0,
+    flawlessWins: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    totalScore: 0,
+    bestTimeCube4: 0,
+    bestTimeClassic9: 0,
+    totalPlaySeconds: 0,
+    lastPlayedDate: '',
+    updatedAtMs: Date.now(),
+  };
 }
 
 // ============================================================================

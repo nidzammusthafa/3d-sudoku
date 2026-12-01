@@ -69,16 +69,28 @@ export function getTileFaceTexture(
   let bg = desc.given ? world.faceGivenBg : world.faceUserBg;
   let border = desc.given ? world.faceGivenBorder : world.faceUserBorder;
   let textColor = desc.given ? world.faceGivenText : world.faceUserText;
+  let textStrokeColor = desc.given ? '#000000' : '#ffffff';
 
   if (desc.value === 0 && !desc.given) {
-    bg = desc.theme.id === 'cute' ? '#fff0f6' : '#131c2b';
-    border = desc.theme.id === 'cute' ? '#f9a8d4' : '#334155';
+    bg =
+      desc.theme.id === 'cute'
+        ? '#fdf2f8'
+        : desc.theme.id === 'battle'
+        ? '#0f1712'
+        : '#111927';
+    border =
+      desc.theme.id === 'cute'
+        ? '#f472b6'
+        : desc.theme.id === 'battle'
+        ? '#334438'
+        : '#334155';
   }
 
   if (desc.conflict) {
     bg = world.faceConflictBg;
     border = world.faceConflictBorder;
     textColor = world.faceConflictText;
+    textStrokeColor = '#450a0a';
   }
 
   // Outer plate fill
@@ -86,22 +98,37 @@ export function getTileFaceTexture(
   ctx.fillRect(0, 0, size, size);
 
   // Inner recessed plaque frame
-  const pad = 16;
-  const radius = world.ornamentStyle === 'sparkle' ? 34 : 18;
+  const pad = 12;
+  const radius = world.ornamentStyle === 'sparkle' ? 30 : 16;
   drawRoundedRect(ctx, pad, pad, size - pad * 2, size - pad * 2, radius);
   ctx.strokeStyle = desc.selected ? world.faceSelectedRing : border;
-  ctx.lineWidth = desc.selected ? 10 : desc.given ? 6 : 4;
+  ctx.lineWidth = desc.selected ? 14 : desc.given ? 8 : 6;
   ctx.stroke();
+
+  // Subtle inner highlight ring when selected
+  if (desc.selected) {
+    drawRoundedRect(
+      ctx,
+      pad + 7,
+      pad + 7,
+      size - (pad + 7) * 2,
+      size - (pad + 7) * 2,
+      Math.max(8, radius - 4)
+    );
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
 
   // Signal #3: Non-color Corner Ornaments on Given Clue tiles (WCAG AA multi-signal distinction)
   if (desc.given) {
     ctx.strokeStyle = world.faceGivenOrnament;
     ctx.fillStyle = world.faceGivenOrnament;
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 6;
 
     if (world.ornamentStyle === 'chamfer') {
       // Architectural corner chamfer brackets
-      const m = 30;
+      const m = 26;
       const len = 22;
       const corners = [
         [m, m, 1, 1],
@@ -117,8 +144,8 @@ export function getTileFaceTexture(
         ctx.stroke();
       }
     } else if (world.ornamentStyle === 'crosshair') {
-      // Tactical crosshair reticle ticks at four corners + subtle hash ticks
-      const m = 32;
+      // Tactical crosshair reticle ticks at four corners
+      const m = 28;
       const len = 18;
       const corners = [
         [m, m],
@@ -135,8 +162,8 @@ export function getTileFaceTexture(
         ctx.stroke();
       }
     } else {
-      // Cute sparkle / pearl 4-point stars in corners
-      const m = 36;
+      // Cute sparkle / pearl dots in corners
+      const m = 32;
       const corners = [
         [m, m],
         [size - m, m],
@@ -145,7 +172,7 @@ export function getTileFaceTexture(
       ];
       for (const [cx, cy] of corners) {
         ctx.beginPath();
-        ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -155,58 +182,82 @@ export function getTileFaceTexture(
   if (desc.conflict) {
     ctx.fillStyle = world.faceConflictText;
     ctx.beginPath();
-    ctx.moveTo(size - 38, 26);
-    ctx.lineTo(size - 22, 54);
-    ctx.lineTo(size - 54, 54);
+    ctx.moveTo(size - 38, 24);
+    ctx.lineTo(size - 20, 54);
+    ctx.lineTo(size - 56, 54);
     ctx.closePath();
     ctx.fill();
   }
 
-  // Main Digit OR Pencil Candidate Notes
+  // Main Digit OR Pencil Candidate Notes OR Empty Center Dot
   if (desc.value > 0) {
-    ctx.fillStyle = textColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const fontWeight = desc.given ? '700' : '600';
-    ctx.font = `${fontWeight} 138px "JetBrains Mono", "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText(String(desc.value), size / 2, size / 2 + 6);
+    ctx.font =
+      '800 160px "JetBrains Mono", "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
 
-    // Subtle underline bar on Given tiles for unambiguous orientation & given recognition
-    if (desc.given) {
-      ctx.fillStyle = world.faceGivenOrnament;
-      drawRoundedRect(ctx, size / 2 - 28, size - 48, 56, 6, 3);
-      ctx.fill();
-    }
+    // Contrasting outline stroke so digit stays 100% legible at any zoom or angle
+    ctx.strokeStyle = textStrokeColor;
+    ctx.lineWidth = 10;
+    ctx.strokeText(String(desc.value), size / 2, size / 2 + 4);
+
+    ctx.fillStyle = textColor;
+    ctx.fillText(String(desc.value), size / 2, size / 2 + 4);
+
+    // Unambiguous orientation & given clue underline bar at the bottom of the digit
+    ctx.fillStyle = desc.given ? world.faceGivenOrnament : border;
+    drawRoundedRect(ctx, size / 2 - 34, size - 40, 68, 8, 4);
+    ctx.fill();
   } else if (desc.notes.length > 0) {
-    ctx.fillStyle = world.faceNoteText;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
 
     if (desc.maxDigit === 4) {
       // 2x2 grid for Cube 4x4x4 notes
-      ctx.font = '700 62px "JetBrains Mono", monospace';
+      ctx.font = '800 68px "JetBrains Mono", monospace';
       const positions: Record<number, [number, number]> = {
-        1: [82, 84],
-        2: [174, 84],
-        3: [82, 174],
-        4: [174, 174],
+        1: [80, 82],
+        2: [176, 82],
+        3: [80, 174],
+        4: [176, 174],
       };
       for (const n of desc.notes) {
         const pos = positions[n];
-        if (pos) ctx.fillText(String(n), pos[0], pos[1]);
+        if (pos) {
+          ctx.strokeStyle = desc.theme.id === 'cute' ? '#ffffff' : '#000000';
+          ctx.lineWidth = 6;
+          ctx.strokeText(String(n), pos[0], pos[1]);
+          ctx.fillStyle = world.faceNoteText;
+          ctx.fillText(String(n), pos[0], pos[1]);
+        }
       }
     } else {
       // 3x3 grid for Monolith 9x9 notes
-      ctx.font = '700 44px "JetBrains Mono", monospace';
+      ctx.font = '800 50px "JetBrains Mono", monospace';
       for (const n of desc.notes) {
         if (n < 1 || n > 9) continue;
         const col = (n - 1) % 3;
         const row = Math.floor((n - 1) / 3);
-        const x = 66 + col * 62;
-        const y = 68 + row * 62;
+        const x = 64 + col * 64;
+        const y = 66 + row * 64;
+        ctx.strokeStyle = desc.theme.id === 'cute' ? '#ffffff' : '#000000';
+        ctx.lineWidth = 5;
+        ctx.strokeText(String(n), x, y);
+        ctx.fillStyle = world.faceNoteText;
         ctx.fillText(String(n), x, y);
       }
     }
+  } else {
+    // Subtle recessed center marker for empty tiles so filled vs empty is obvious
+    ctx.fillStyle = desc.selected ? world.faceSelectedRing : border;
+    ctx.globalAlpha = desc.selected ? 0.85 : 0.35;
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, desc.selected ? 10 : 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
   }
 
   const texture = new THREE.CanvasTexture(canvas);

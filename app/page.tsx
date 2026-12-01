@@ -45,6 +45,7 @@ import {
 import {
   auth,
   ensureCloudUserProfile,
+  resetCloudUserStatistics,
   signInWithGooglePopup,
   signOutFirebaseUser,
   subscribeToGlobalLeaderboard,
@@ -55,14 +56,8 @@ import {
 } from '../lib/firebase';
 import { SudokuSceneManager } from '../three/SudokuScene';
 
-const CAMERA_PRESETS: CameraPreset[] = ['iso', 'top', 'front'];
+const CAMERA_PRESETS: CameraPreset[] = ['eye', 'top', 'iso'];
 const LOCAL_CAREER_STORAGE_KEY = 'kubo_local_career_v1';
-
-interface LocalCareerStorage {
-  profile: UserProfileData;
-  matches: MatchRecordData[];
-  leaderboard: LeaderboardEntryData[];
-}
 
 export default function KuboGameApp() {
   // Core Configuration & State Machine (SSR-deterministic initial values)
@@ -95,7 +90,8 @@ export default function KuboGameApp() {
   const [hintsUsed, setHintsUsed] = useState<number>(0);
   const [conflictsTriggered, setConflictsTriggered] = useState<number>(0);
   const [muted, setMuted] = useState<boolean>(false);
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('iso');
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('eye');
+  const [positionLocked, setPositionLocked] = useState<boolean>(false);
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [activeLayer, setActiveLayer] = useState<number | null>(null);
   const [layerSpread, setLayerSpread] = useState<number>(0.42);
@@ -209,31 +205,6 @@ export default function KuboGameApp() {
     hubOpen,
   ]);
 
-  // Persist local guest career to localStorage
-  const saveLocalCareer = useCallback(
-    (
-      nextProfile: UserProfileData,
-      nextMatches: MatchRecordData[],
-      nextLb: LeaderboardEntryData[]
-    ) => {
-      if (typeof window === 'undefined') return;
-      try {
-        const payload: LocalCareerStorage = {
-          profile: nextProfile,
-          matches: nextMatches.slice(0, 40),
-          leaderboard: nextLb,
-        };
-        window.localStorage.setItem(
-          LOCAL_CAREER_STORAGE_KEY,
-          JSON.stringify(payload)
-        );
-      } catch {
-        // Ignore storage quota errors
-      }
-    },
-    []
-  );
-
   // Mirror gameState to document.body.dataset.state
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -241,35 +212,15 @@ export default function KuboGameApp() {
     }
   }, [gameState]);
 
-  // Subscribe to Firebase Auth & Global Leaderboard
+  // Subscribe to Firebase Auth & Global Leaderboard (Only logged-in accounts persist statistics)
   useEffect(() => {
-    let localLoadedProfile: UserProfileData | undefined;
-    const hydrateFrame =
-      typeof window !== 'undefined'
-        ? window.requestAnimationFrame(() => {
-            try {
-              const raw = window.localStorage.getItem(LOCAL_CAREER_STORAGE_KEY);
-              if (raw) {
-                const parsed = JSON.parse(raw) as LocalCareerStorage;
-                if (parsed.profile && !stateRef.current.firebaseUser) {
-                  localLoadedProfile = parsed.profile;
-                  setUserProfile(parsed.profile);
-                }
-                if (
-                  Array.isArray(parsed.matches) &&
-                  !stateRef.current.firebaseUser
-                ) {
-                  setMatches(parsed.matches);
-                }
-                if (Array.isArray(parsed.leaderboard)) {
-                  setLocalLeaderboard(parsed.leaderboard);
-                }
-              }
-            } catch {
-              // Ignore corrupted local storage
-            }
-          })
-        : 0;
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(LOCAL_CAREER_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }
 
     let unsubProfile: (() => void) | null = null;
     let unsubMatches: (() => void) | null = null;
@@ -293,8 +244,7 @@ export default function KuboGameApp() {
         try {
           const synced = await ensureCloudUserProfile(
             user,
-            stateRef.current.themeId,
-            localLoadedProfile || stateRef.current.userProfile
+            stateRef.current.themeId
           );
           setUserProfile(synced);
         } catch {
@@ -308,13 +258,21 @@ export default function KuboGameApp() {
         unsubMatches = subscribeToUserMatches(user.uid, (cloudMatches) => {
           setMatches(cloudMatches);
         });
+      } else {
+        setUserProfile(
+          createInitialUserProfile(
+            'local_architect',
+            'Guest Architect',
+            '',
+            stateRef.current.themeId
+          )
+        );
+        setMatches([]);
+        setLocalLeaderboard([]);
       }
     });
 
     return () => {
-      if (typeof window !== 'undefined' && hydrateFrame) {
-        window.cancelAnimationFrame(hydrateFrame);
-      }
       unsubAuth();
       unsubLb();
       if (unsubProfile) unsubProfile();
@@ -436,6 +394,7 @@ export default function KuboGameApp() {
       setHintsUsed(0);
       setConflictsTriggered(0);
       setActiveLayer(null);
+      setCameraPreset('eye');
       setZoomPercent(100);
       setWheelState({ open: false, screenX: 0, screenY: 0 });
       setHubOpen(false);
@@ -446,6 +405,7 @@ export default function KuboGameApp() {
 
       const manager = sceneManagerRef.current;
       if (manager) {
+        manager.setCameraPreset('eye', true);
         manager.resetZoom();
         manager.loadPuzzle(targetMode, puzzle.cells, firstEditable);
         manager.setTitleShowcase(false);
@@ -456,7 +416,7 @@ export default function KuboGameApp() {
     []
   );
 
-  // Record Victory to Local Career & Cloud Firestore
+  // Record Victory to Cloud Firestore (Only for Logged-In Accounts)
   const recordCompletedPuzzle = useCallback(
     (params: {
       mode: GameMode;
@@ -479,10 +439,13 @@ export default function KuboGameApp() {
       });
 
       const curUser = stateRef.current.firebaseUser;
+      // Only persist career statistics & ranking for logged-in accounts
+      if (!curUser) {
+        return score;
+      }
+
       const curProfile = stateRef.current.userProfile;
-      const uid = sanitizeId(
-        curUser?.uid || curProfile.uid || 'local_architect'
-      );
+      const uid = sanitizeId(curUser.uid);
       const now = Date.now();
       const matchId = sanitizeId(`m_${now}_${params.mode}`);
 
@@ -506,7 +469,6 @@ export default function KuboGameApp() {
         40
       );
 
-      // Update local leaderboard entry for this mode + difficulty bucket
       const entryId = sanitizeId(`${uid}_${params.mode}_${params.difficulty}`);
       const prevLb = stateRef.current.localLeaderboard;
       const existingEntry = prevLb.find((e) => e.entryId === entryId);
@@ -547,7 +509,7 @@ export default function KuboGameApp() {
             gamesWonInBucket: 1,
             rankTier,
             visibility: 'public',
-            source: 'local',
+            source: 'cloud',
             updatedAtMs: now,
           };
 
@@ -559,20 +521,17 @@ export default function KuboGameApp() {
       setUserProfile(nextProfile);
       setMatches(nextMatches);
       setLocalLeaderboard(nextLocalLb);
-      saveLocalCareer(nextProfile, nextMatches, nextLocalLb);
 
-      if (curUser) {
-        void syncMatchWinToCloud({
-          user: curUser,
-          currentProfile: curProfile,
-          match: matchRecord,
-          preferredTheme: stateRef.current.themeId,
-        });
-      }
+      void syncMatchWinToCloud({
+        user: curUser,
+        currentProfile: curProfile,
+        match: matchRecord,
+        preferredTheme: stateRef.current.themeId,
+      });
 
       return score;
     },
-    [saveLocalCareer]
+    []
   );
 
   // Switch Theme in Real-Time
@@ -615,6 +574,25 @@ export default function KuboGameApp() {
     triggerHaptic(10);
   }, []);
 
+  const handleAlignStraightDefault = useCallback(() => {
+    setCameraPreset('eye');
+    sceneManagerRef.current?.setCameraPreset('eye', false);
+    const pct = sceneManagerRef.current?.resetZoom();
+    if (typeof pct === 'number') setZoomPercent(pct);
+    soundEngine.playSelect();
+    triggerHaptic(10);
+  }, []);
+
+  const handleTogglePositionLock = useCallback(() => {
+    setPositionLocked((prev) => {
+      const next = !prev;
+      sceneManagerRef.current?.setPositionLocked(next);
+      return next;
+    });
+    soundEngine.playSelect();
+    triggerHaptic(10);
+  }, []);
+
   // Open Command Hub Modal
   const handleOpenHub = useCallback((tab: HubTab) => {
     setHubTab(tab);
@@ -631,8 +609,7 @@ export default function KuboGameApp() {
       const user = await signInWithGooglePopup();
       const synced = await ensureCloudUserProfile(
         user,
-        stateRef.current.themeId,
-        stateRef.current.userProfile
+        stateRef.current.themeId
       );
       setUserProfile(synced);
       soundEngine.playVictory();
@@ -654,6 +631,16 @@ export default function KuboGameApp() {
     setAuthError(null);
     try {
       await signOutFirebaseUser();
+      setUserProfile(
+        createInitialUserProfile(
+          'local_architect',
+          'Guest Architect',
+          '',
+          stateRef.current.themeId
+        )
+      );
+      setMatches([]);
+      setLocalLeaderboard([]);
       soundEngine.playSelect();
     } finally {
       setAuthBusy(false);
@@ -661,36 +648,63 @@ export default function KuboGameApp() {
   }, []);
 
   // Update Callsign / Display Name
-  const handleUpdateDisplayName = useCallback(
-    async (newName: string) => {
-      const cleaned = sanitizeDisplayName(
-        newName,
-        stateRef.current.userProfile.displayName
-      );
-      const nextProfile: UserProfileData = {
-        ...stateRef.current.userProfile,
-        displayName: cleaned,
-        updatedAtMs: Date.now(),
-      };
-      const nextLb = stateRef.current.localLeaderboard.map((e) =>
-        e.uid === nextProfile.uid ? { ...e, displayName: cleaned } : e
-      );
-      setUserProfile(nextProfile);
-      setLocalLeaderboard(nextLb);
-      saveLocalCareer(nextProfile, stateRef.current.matches, nextLb);
+  const handleUpdateDisplayName = useCallback(async (newName: string) => {
+    const cleaned = sanitizeDisplayName(
+      newName,
+      stateRef.current.userProfile.displayName
+    );
+    const nextProfile: UserProfileData = {
+      ...stateRef.current.userProfile,
+      displayName: cleaned,
+      updatedAtMs: Date.now(),
+    };
+    const nextLb = stateRef.current.localLeaderboard.map((e) =>
+      e.uid === nextProfile.uid ? { ...e, displayName: cleaned } : e
+    );
+    setUserProfile(nextProfile);
+    setLocalLeaderboard(nextLb);
 
-      if (stateRef.current.firebaseUser) {
-        await updateCloudUserProfileIdentity({
-          uid: stateRef.current.firebaseUser.uid,
-          displayName: cleaned,
-          photoURL: nextProfile.photoURL,
-          preferredTheme: stateRef.current.themeId,
-        });
-      }
-      soundEngine.playSelect();
-    },
-    [saveLocalCareer]
-  );
+    if (stateRef.current.firebaseUser) {
+      await updateCloudUserProfileIdentity({
+        uid: stateRef.current.firebaseUser.uid,
+        displayName: cleaned,
+        photoURL: nextProfile.photoURL,
+        preferredTheme: stateRef.current.themeId,
+      });
+    }
+    soundEngine.playSelect();
+  }, []);
+
+  // Reset / Clear Statistics while keeping the logged-in account
+  const handleResetStatistics = useCallback(async () => {
+    const curUser = stateRef.current.firebaseUser;
+    if (curUser) {
+      const resetProf = await resetCloudUserStatistics({
+        user: curUser,
+        currentProfile: stateRef.current.userProfile,
+        matches: stateRef.current.matches,
+        preferredTheme: stateRef.current.themeId,
+      });
+      setUserProfile(resetProf);
+      setMatches([]);
+      setLocalLeaderboard([]);
+      setCloudLeaderboard((prev) =>
+        prev.filter((e) => e.uid !== sanitizeId(curUser.uid))
+      );
+    } else {
+      setUserProfile(
+        createInitialUserProfile(
+          'local_architect',
+          stateRef.current.userProfile.displayName,
+          '',
+          stateRef.current.themeId
+        )
+      );
+      setMatches([]);
+      setLocalLeaderboard([]);
+    }
+    soundEngine.playClearOrUndo();
+  }, []);
 
   // Place Digit or Toggle Note
   const handlePlaceDigit = useCallback(
@@ -961,7 +975,13 @@ export default function KuboGameApp() {
         ((e.ctrlKey || e.metaKey) && e.key === '0')
       ) {
         e.preventDefault();
-        handleResetZoom();
+        handleAlignStraightDefault();
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        handleTogglePositionLock();
         return;
       }
 
@@ -1086,10 +1106,12 @@ export default function KuboGameApp() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    handleAlignStraightDefault,
     handlePause,
     handlePlaceDigit,
     handleResetZoom,
     handleSmartHint,
+    handleTogglePositionLock,
     handleUndo,
     handleZoomIn,
     handleZoomOut,
@@ -1101,15 +1123,30 @@ export default function KuboGameApp() {
   const selectedCell = cells.find((c) => c.id === selectedCellId) || null;
   const remainingCounts = getRemainingDigitCounts(cells, maxDigit);
 
+  // Dedicated non-overlapping middle 3D viewport insets during gameplay so header & bottom buttons never cover the board
+  const canvasTopInset = gameState === 'title' ? '0px' : '54px';
+  const canvasBottomInset =
+    gameState === 'title'
+      ? '0px'
+      : dockCollapsed
+      ? '42px'
+      : mode === 'cube4'
+      ? '192px'
+      : '198px';
+
   return (
     <main
       className="relative w-screen h-dvh overflow-hidden select-none"
       style={{ backgroundColor: activeTheme.ui.shellBg }}
     >
-      {/* Isolated Full-Viewport WebGL Container (React updates never re-create canvas) */}
+      {/* Isolated WebGL Container (Framed between Top Header and Bottom Controls Dock during gameplay) */}
       <div
         ref={canvasMountRef}
-        className="absolute inset-0 w-full h-full z-0"
+        className="absolute left-0 right-0 z-0 overflow-hidden"
+        style={{
+          top: canvasTopInset,
+          bottom: canvasBottomInset,
+        }}
         aria-label="KUBO 3D Interactive Sudoku Viewport"
       />
 
@@ -1167,6 +1204,7 @@ export default function KuboGameApp() {
           canUndo={history.length > 0}
           muted={muted}
           cameraPreset={cameraPreset}
+          positionLocked={positionLocked}
           zoomPercent={zoomPercent}
           activeLayer={activeLayer}
           layerSpread={layerSpread}
@@ -1192,6 +1230,8 @@ export default function KuboGameApp() {
             sceneManagerRef.current?.setCameraPreset(nextPreset, false);
             soundEngine.playSelect();
           }}
+          onTogglePositionLock={handleTogglePositionLock}
+          onAlignStraightDefault={handleAlignStraightDefault}
           onZoomIn={handleZoomIn}
           onZoomOut={handleZoomOut}
           onResetZoom={handleResetZoom}
@@ -1286,6 +1326,7 @@ export default function KuboGameApp() {
         onSignInGoogle={handleGoogleSignIn}
         onSignOut={handleSignOut}
         onUpdateDisplayName={handleUpdateDisplayName}
+        onResetStatistics={handleResetStatistics}
         onStartDailyChallenge={(dMode, dDiff, seed, dateKey) =>
           startNewGame(dMode, dDiff, {
             isDaily: true,

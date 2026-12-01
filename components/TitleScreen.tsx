@@ -53,10 +53,10 @@ export default function TitleScreen({
         </div>
       </div>
 
-      {/* Asymmetric Left/Bottom Main Title & Configuration Card over 30-40% Negative Space */}
-      <div className="w-full max-w-6xl mx-auto my-auto flex flex-col lg:flex-row items-center lg:items-end justify-between gap-6">
+      {/* Mobile-First Thumb-Zone / Asymmetric Desktop Left Card over Negative Space */}
+      <div className="w-full max-w-6xl mx-auto mt-auto lg:my-auto flex flex-col lg:flex-row items-center lg:items-end justify-between gap-4 sm:gap-6">
         <div
-          className="w-full max-w-md rounded-2xl p-5 sm:p-7 shadow-2xl pointer-events-auto"
+          className="w-full max-w-md rounded-2xl p-4 sm:p-7 shadow-2xl pointer-events-auto"
           style={{
             backgroundColor: theme.ui.panelBg,
             border: `1.5px solid ${theme.ui.panelBorder}`,
@@ -64,10 +64,10 @@ export default function TitleScreen({
           }}
         >
           {/* Bespoke Inline SVG Architectural 3D Title Lockup */}
-          <div className="flex items-center gap-3.5 mb-3">
+          <div className="flex items-center gap-3 mb-2.5 sm:mb-3">
             <svg
               viewBox="0 0 64 64"
-              className="w-12 h-12 shrink-0"
+              className="w-10 h-10 sm:w-12 sm:h-12 shrink-0"
               aria-hidden="true"
             >
               {/* Isometric 3D Cube Emblem */}
@@ -110,11 +110,11 @@ export default function TitleScreen({
             </svg>
 
             <div>
-              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-none">
+              <h1 className="text-2xl sm:text-4xl font-bold tracking-tight leading-none">
                 KUBO
               </h1>
               <p
-                className="text-xs sm:text-sm font-medium mt-1"
+                className="text-xs sm:text-sm font-medium mt-0.5 sm:mt-1"
                 style={{ color: theme.ui.textSecondary }}
               >
                 Architectural 3D Spatial Sudoku
@@ -123,9 +123,9 @@ export default function TitleScreen({
           </div>
 
           {/* 1. Theme & Sound Variant Selector */}
-          <div className="mt-4">
+          <div className="mt-3 sm:mt-4">
             <div
-              className="text-xs font-semibold uppercase tracking-wider mb-1.5"
+              className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider mb-1.5"
               style={{ color: theme.ui.textMuted }}
             >
               Atmosphere & Audio Synth
@@ -140,7 +140,7 @@ export default function TitleScreen({
                     type="button"
                     onClick={() => onSelectTheme(id)}
                     aria-pressed={active}
-                    className="min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-semibold transition-transform active:scale-95 flex flex-col items-center justify-center whitespace-nowrap"
+                    className="min-h-[44px] px-2 py-1.5 rounded-xl text-xs font-semibold transition-transform active:scale-95 flex flex-col items-center justify-center whitespace-nowrap"
                     style={{
                       backgroundColor: active
                         ? theme.ui.buttonActiveBg
@@ -168,9 +168,9 @@ export default function TitleScreen({
           </div>
 
           {/* 2. Spatial Structure Mode Selector */}
-          <div className="mt-4">
+          <div className="mt-3 sm:mt-4">
             <div
-              className="text-xs font-semibold uppercase tracking-wider mb-1.5"
+              className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider mb-1.5"
               style={{ color: theme.ui.textMuted }}
             >
               Spatial Structure
@@ -180,7 +180,7 @@ export default function TitleScreen({
                 type="button"
                 onClick={() => onSelectMode('cube4')}
                 aria-pressed={mode === 'cube4'}
-                className="min-h-[48px] px-3 py-2 rounded-xl text-left transition-transform active:scale-95 flex flex-col justify-center"
+                className="min-h-[48px] px-3 py-1.5 rounded-xl text-left transition-transform active:scale-95 flex flex-col justify-center"
                 style={{
                   backgroundColor:
                     mode === 'cube4'
@@ -209,7 +209,7 @@ export default function TitleScreen({
                 type="button"
                 onClick={() => onSelectMode('classic9')}
                 aria-pressed={mode === 'classic9'}
-                className="min-h-[48px] px-3 py-2 rounded-xl text-left transition-transform active:scale-95 flex flex-col justify-center"
+                className="min-h-[48px] px-3 py-1.5 rounded-xl text-left transition-transform active:scale-95 flex flex-col justify-center"
                 style={{
                   backgroundColor:
                     mode === 'classic9'
@@ -237,9 +237,9 @@ export default function TitleScreen({
           </div>
 
           {/* 3. Difficulty Selector */}
-          <div className="mt-4">
+          <div className="mt-3 sm:mt-4">
             <div
-              className="text-xs font-semibold uppercase tracking-wider mb-1.5"
+              className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider mb-1.5"
               style={{ color: theme.ui.textMuted }}
             >
               Difficulty
@@ -259,7 +259,7 @@ export default function TitleScreen({
                     type="button"
                     onClick={() => onSelectDifficulty(diff)}
                     aria-pressed={active}
-                    className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold transition-transform active:scale-95 whitespace-nowrap"
+                    className="min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-transform active:scale-95 whitespace-nowrap"
                     style={{
                       backgroundColor: active
                         ? theme.ui.buttonActiveBg
@@ -284,7 +284,7 @@ export default function TitleScreen({
             type="button"
             data-start="true"
             onClick={onStartGame}
-            className="mt-5 w-full min-h-[52px] rounded-xl font-bold text-base tracking-wide shadow-lg transition-transform active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
+            className="mt-4 sm:mt-5 w-full min-h-[48px] sm:min-h-[52px] rounded-xl font-bold text-sm sm:text-base tracking-wide shadow-lg transition-transform active:scale-98 flex items-center justify-center gap-2 cursor-pointer"
             style={{
               backgroundColor: theme.ui.accentBg,
               color: theme.ui.accentText,
@@ -299,11 +299,11 @@ export default function TitleScreen({
 
       {/* Single flat borderless control hint line in the bottom safe margin */}
       <div
-        className="w-full text-center text-xs font-mono tracking-tight truncate"
+        className="w-full text-center text-[11px] sm:text-xs font-mono tracking-tight truncate mt-2"
         style={{ color: theme.ui.textSecondary }}
       >
-        Tap Tile Select · Drag Orbit · Long-Press Wheel · 1–9 Place · N Notes · Z
-        Undo · H Hint · P Pause
+        Tap Select · Drag Orbit · + / - Zoom · F Fit View · 1–9 Place · N Notes ·
+        Z Undo · H Hint · P Pause
       </div>
     </div>
   );

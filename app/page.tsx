@@ -62,6 +62,7 @@ export default function KuboGameApp() {
   const [conflictsTriggered, setConflictsTriggered] = useState<number>(0);
   const [muted, setMuted] = useState<boolean>(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('iso');
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [activeLayer, setActiveLayer] = useState<number | null>(null);
   const [layerSpread, setLayerSpread] = useState<number>(0.42);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
@@ -156,6 +157,9 @@ export default function KuboGameApp() {
         soundEngine.playSelect();
         triggerHaptic([12, 25, 12]);
       },
+      onZoomChange: (pct: number) => {
+        setZoomPercent(pct);
+      },
     });
 
     sceneManagerRef.current = manager;
@@ -239,6 +243,7 @@ export default function KuboGameApp() {
       setHintsUsed(0);
       setConflictsTriggered(0);
       setActiveLayer(null);
+      setZoomPercent(100);
       setWheelState({ open: false, screenX: 0, screenY: 0 });
       setGameState('playing');
       if (typeof document !== 'undefined') {
@@ -247,6 +252,7 @@ export default function KuboGameApp() {
 
       const manager = sceneManagerRef.current;
       if (manager) {
+        manager.resetZoom();
         manager.loadPuzzle(targetMode, puzzle.cells, firstEditable);
         manager.setTitleShowcase(false);
       }
@@ -273,6 +279,28 @@ export default function KuboGameApp() {
     const nextId = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
     handleSelectTheme(nextId);
   }, [handleSelectTheme]);
+
+  // Board Zoom In / Out / Reset Handlers
+  const handleZoomIn = useCallback(() => {
+    const pct = sceneManagerRef.current?.zoomByStep(0.15);
+    if (typeof pct === 'number') setZoomPercent(pct);
+    soundEngine.playSelect();
+    triggerHaptic(6);
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    const pct = sceneManagerRef.current?.zoomByStep(-0.15);
+    if (typeof pct === 'number') setZoomPercent(pct);
+    soundEngine.playSelect();
+    triggerHaptic(6);
+  }, []);
+
+  const handleResetZoom = useCallback(() => {
+    const pct = sceneManagerRef.current?.resetZoom();
+    if (typeof pct === 'number') setZoomPercent(pct);
+    soundEngine.playSelect();
+    triggerHaptic(10);
+  }, []);
 
   // Place Digit or Toggle Note
   const handlePlaceDigit = useCallback((digit: number) => {
@@ -448,10 +476,40 @@ export default function KuboGameApp() {
     soundEngine.playSelect();
   }, []);
 
-  // Full Desktop Keyboard Navigation & Shortcuts
+  // Full Desktop Keyboard Navigation & Shortcuts (including Board Zoom + / - / F)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const st = stateRef.current;
+
+      // Global Zoom Shortcuts (+ / = / ] for Zoom In, - / _ / [ for Zoom Out, F or Ctrl+0 for Reset Fit)
+      if (
+        e.key === '+' ||
+        e.key === '=' ||
+        e.key === ']' ||
+        e.code === 'NumpadAdd'
+      ) {
+        e.preventDefault();
+        handleZoomIn();
+        return;
+      }
+      if (
+        e.key === '-' ||
+        e.key === '_' ||
+        e.key === '[' ||
+        e.code === 'NumpadSubtract'
+      ) {
+        e.preventDefault();
+        handleZoomOut();
+        return;
+      }
+      if (
+        e.key.toLowerCase() === 'f' ||
+        ((e.ctrlKey || e.metaKey) && e.key === '0')
+      ) {
+        e.preventDefault();
+        handleResetZoom();
+        return;
+      }
 
       // Title or Gameover: Enter / Space triggers primary Start CTA
       if (st.gameState === 'title') {
@@ -576,8 +634,11 @@ export default function KuboGameApp() {
   }, [
     handlePause,
     handlePlaceDigit,
+    handleResetZoom,
     handleSmartHint,
     handleUndo,
+    handleZoomIn,
+    handleZoomOut,
     startNewGame,
   ]);
 
@@ -642,6 +703,7 @@ export default function KuboGameApp() {
           canUndo={history.length > 0}
           muted={muted}
           cameraPreset={cameraPreset}
+          zoomPercent={zoomPercent}
           activeLayer={activeLayer}
           layerSpread={layerSpread}
           dockCollapsed={dockCollapsed}
@@ -663,6 +725,9 @@ export default function KuboGameApp() {
             sceneManagerRef.current?.setCameraPreset(nextPreset, false);
             soundEngine.playSelect();
           }}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onResetZoom={handleResetZoom}
           onToggleMute={() => {
             const nowMuted = soundEngine.toggleMute();
             setMuted(nowMuted);
@@ -678,7 +743,11 @@ export default function KuboGameApp() {
             sceneManagerRef.current?.setLayerSpread(spread);
           }}
           onToggleDockCollapsed={() => {
-            setDockCollapsed((prev) => !prev);
+            setDockCollapsed((prev) => {
+              const next = !prev;
+              sceneManagerRef.current?.setDockCollapsed(next);
+              return next;
+            });
             soundEngine.playSelect();
           }}
         />

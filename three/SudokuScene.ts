@@ -19,6 +19,7 @@ import {
 export interface SceneCallbacks {
   onSelectCell: (cellId: string) => void;
   onOpenRadialWheel: (cellId: string, screenX: number, screenY: number) => void;
+  onZoomChange?: (zoomPercent: number) => void;
 }
 
 interface TileVisualNode {
@@ -108,10 +109,13 @@ export class SudokuSceneManager {
   private raycaster = new THREE.Raycaster();
   private pointerNDC = new THREE.Vector2();
 
-  // Camera transition state
+  // Camera transition & zoom state
   private cameraTransitionActive = false;
   private desiredCamPos = new THREE.Vector3(7.2, 6.8, 8.2);
   private desiredLookTarget = new THREE.Vector3(0, 0.3, 0);
+  private currentPreset: CameraPreset = 'iso';
+  private zoomLevel = 1.0; // 0.55 .. 2.0 (1.0 = 100% ideal fit)
+  private isDockCollapsed = false;
 
   // Zero-GC Particle Ring Buffer
   private particleMesh: THREE.InstancedMesh;
@@ -187,7 +191,7 @@ export class SudokuSceneManager {
     // 3. Initialize Scene & Mandatory Studio RoomEnvironment
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(this.theme.world.bgHex);
-    this.scene.fog = new THREE.FogExp2(this.theme.world.fogHex, 0.026);
+    this.scene.fog = new THREE.FogExp2(this.theme.world.fogHex, 0.02);
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmremGenerator.fromScene(
@@ -197,19 +201,35 @@ export class SudokuSceneManager {
     pmremGenerator.dispose();
 
     // 4. Camera & OrbitControls
-    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);
+    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 140);
     this.camera.position.set(7.5, 6.8, 8.5);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.07;
     this.controls.enablePan = false;
-    this.controls.minDistance = 4.2;
-    this.controls.maxDistance = 22;
+    this.controls.minDistance = 3.4;
+    this.controls.maxDistance = 55;
+    this.controls.zoomSpeed = 1.15;
     this.controls.maxPolarAngle = Math.PI * 0.48;
     this.controls.minPolarAngle = 0.12;
     this.controls.addEventListener('start', () => {
       this.cameraTransitionActive = false;
+    });
+    this.controls.addEventListener('change', () => {
+      if (!this.cameraTransitionActive && this.callbacks.onZoomChange) {
+        const idealDist = this.computeIdealCameraDistance();
+        const actualDist = this.camera.position.distanceTo(this.controls.target);
+        if (actualDist > 0.1) {
+          const derivedZoom = THREE.MathUtils.clamp(
+            idealDist / actualDist,
+            0.55,
+            2.0
+          );
+          this.zoomLevel = derivedZoom;
+          this.callbacks.onZoomChange(Math.round(derivedZoom * 100));
+        }
+      }
     });
 
     // 5. Studio 3-Point Lighting Rig
@@ -1015,14 +1035,23 @@ export class SudokuSceneManager {
     this.isTitleShowcase = isTitle;
     if (!isTitle) {
       this.boardRoot.rotation.y = 0;
-      this.frameCameraForViewport(false);
     }
+    this.frameCameraForViewport(false);
+  }
+
+  public setDockCollapsed(collapsed: boolean): void {
+    this.isDockCollapsed = collapsed;
+    this.setCameraPreset(this.currentPreset, false);
+  }
+
+  public getZoomPercent(): number {
+    return Math.round(this.zoomLevel * 100);
   }
 
   /**
-   * Adaptive Portrait Framing (FR-07) & Camera Preset Transitions
+   * Computes the ideal 100%-fit camera distance from target for the current viewport aspect & mode
    */
-  public setCameraPreset(preset: CameraPreset, snap = false): void {
+  private computeIdealCameraDistance(): number {
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(
       1,
@@ -1030,36 +1059,138 @@ export class SudokuSceneManager {
     );
     const aspect = width / height;
     const isPortrait = aspect < 0.88;
-    const portraitScale = isPortrait
-      ? Math.min(1.85, Math.max(1.25, 0.68 / Math.max(0.35, aspect)))
-      : 1.0;
 
-    const baseDist =
-      (this.mode === 'cube4' ? 8.8 : 12.2) * portraitScale;
+    // Adapt vertical FOV for mobile portrait vs desktop
+    const targetFov = isPortrait ? 50 : 42;
+    if (this.camera.fov !== targetFov) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
 
-    // Offset look target slightly downward on portrait mobile so the board sits centered above the bottom dock
-    const targetY =
-      this.mode === 'cube4'
-        ? isPortrait
-          ? -0.95
-          : 0.15
-        : isPortrait
-        ? -3.1
-        : -1.85;
+    if (!isPortrait) {
+      return this.mode === 'cube4' ? 11.2 : 13.8;
+    }
+
+    // Mobile-first portrait calculation based on horizontal FOV so all 4 corners & pillars fit on 360px-430px phones
+    const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
+    const hHalfFov = Math.atan(Math.tan(vFovRad / 2) * aspect);
+    const effectiveRadius = this.mode === 'cube4' ? 4.75 : 7.75;
+    return effectiveRadius / Math.max(0.16, Math.sin(hHalfFov));
+  }
+
+  /**
+   * Zooms the board in (positive step, e.g. +0.15) or out (negative step, e.g. -0.15)
+   * while preserving the user's current orbit direction
+   */
+  public zoomByStep(deltaStep: number): number {
+    this.zoomLevel = THREE.MathUtils.clamp(
+      Math.round((this.zoomLevel + deltaStep) * 20) / 20,
+      0.55,
+      2.0
+    );
+
+    const idealDist = this.computeIdealCameraDistance();
+    const targetDist = THREE.MathUtils.clamp(
+      idealDist / this.zoomLevel,
+      this.controls.minDistance,
+      this.controls.maxDistance
+    );
+
+    // Preserve current camera direction relative to look target
+    const baseSourcePos = this.cameraTransitionActive
+      ? this.desiredCamPos
+      : this.camera.position;
+    const baseTarget = this.cameraTransitionActive
+      ? this.desiredLookTarget
+      : this.controls.target;
+
+    _vec3A.subVectors(baseSourcePos, baseTarget);
+    if (_vec3A.lengthSq() < 0.001) {
+      _vec3A.set(0.5, 0.65, 0.75);
+    }
+    _vec3A.normalize().multiplyScalar(targetDist);
+
+    this.desiredLookTarget.copy(baseTarget);
+    this.desiredCamPos.copy(baseTarget).add(_vec3A);
+    this.cameraTransitionActive = true;
+
+    const pct = this.getZoomPercent();
+    this.callbacks.onZoomChange?.(pct);
+    return pct;
+  }
+
+  /**
+   * Resets zoom back to 100% optimal viewport fit
+   */
+  public resetZoom(): number {
+    this.zoomLevel = 1.0;
+    this.setCameraPreset(this.currentPreset, false);
+    const pct = this.getZoomPercent();
+    this.callbacks.onZoomChange?.(pct);
+    return pct;
+  }
+
+  /**
+   * Adaptive Mobile-First Portrait Framing (FR-07) & Camera Preset Transitions
+   */
+  public setCameraPreset(preset: CameraPreset, snap = false): void {
+    this.currentPreset = preset;
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(
+      1,
+      this.container.clientHeight || window.innerHeight
+    );
+    const aspect = width / height;
+    const isPortrait = aspect < 0.88;
+
+    const idealDist = this.computeIdealCameraDistance();
+    const dist = THREE.MathUtils.clamp(
+      idealDist / this.zoomLevel,
+      this.controls.minDistance,
+      this.controls.maxDistance
+    );
+
+    // Offset look target downward on portrait mobile when bottom dock or title card is expanded
+    // so the 3D board sits comfortably in the upper open playfield
+    let targetY = 0.1;
+    if (this.mode === 'cube4') {
+      if (isPortrait) {
+        targetY = this.isTitleShowcase
+          ? -1.85
+          : this.isDockCollapsed
+          ? -0.2
+          : -1.45;
+      } else {
+        targetY = 0.05;
+      }
+    } else {
+      // Classic 9x9 board is at y = -1.95
+      if (isPortrait) {
+        targetY = this.isTitleShowcase
+          ? -4.1
+          : this.isDockCollapsed
+          ? -2.15
+          : -3.85;
+      } else {
+        targetY = -1.95;
+      }
+    }
 
     this.desiredLookTarget.set(0, targetY, 0);
 
     if (preset === 'iso') {
-      this.desiredCamPos.set(
-        baseDist * 0.68,
-        targetY + baseDist * 0.62,
-        baseDist * 0.76
-      );
+      // On portrait mobile, use a tighter azimuth (0.36 vs 0.54) so square boards fit the narrow screen width
+      const dirX = isPortrait ? 0.36 : 0.54;
+      const dirY = isPortrait ? 0.64 : 0.54;
+      const dirZ = isPortrait ? 0.68 : 0.65;
+      _vec3A.set(dirX, dirY, dirZ).normalize().multiplyScalar(dist);
+      this.desiredCamPos.copy(this.desiredLookTarget).add(_vec3A);
     } else if (preset === 'top') {
-      this.desiredCamPos.set(0, targetY + baseDist * 1.08, 0.01);
+      this.desiredCamPos.set(0, targetY + dist * 1.02, 0.01);
     } else {
       // Front elevated view
-      this.desiredCamPos.set(0, targetY + baseDist * 0.36, baseDist * 0.98);
+      _vec3A.set(0, 0.42, 0.91).normalize().multiplyScalar(dist);
+      this.desiredCamPos.copy(this.desiredLookTarget).add(_vec3A);
     }
 
     if (snap) {
@@ -1073,7 +1204,7 @@ export class SudokuSceneManager {
   }
 
   public frameCameraForViewport(snap = false): void {
-    this.setCameraPreset('iso', snap);
+    this.setCameraPreset(this.currentPreset, snap);
   }
 
   /**
@@ -1208,7 +1339,7 @@ export class SudokuSceneManager {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
-    this.frameCameraForViewport(false);
+    this.frameCameraForViewport(true);
   }
 
   /**

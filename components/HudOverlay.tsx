@@ -20,6 +20,7 @@ interface HudOverlayProps {
   canUndo: boolean;
   muted: boolean;
   cameraPreset: CameraPreset;
+  zoomPercent: number;
   activeLayer: number | null;
   layerSpread: number;
   dockCollapsed: boolean;
@@ -31,6 +32,9 @@ interface HudOverlayProps {
   onOpenWheelFromDock: () => void;
   onCycleTheme: () => void;
   onCycleCamera: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onResetZoom: () => void;
   onToggleMute: () => void;
   onPause: () => void;
   onSetActiveLayer: (layer: number | null) => void;
@@ -55,6 +59,7 @@ export default function HudOverlay({
   canUndo,
   muted,
   cameraPreset,
+  zoomPercent,
   activeLayer,
   layerSpread,
   dockCollapsed,
@@ -66,6 +71,9 @@ export default function HudOverlay({
   onOpenWheelFromDock,
   onCycleTheme,
   onCycleCamera,
+  onZoomIn,
+  onZoomOut,
+  onResetZoom,
   onToggleMute,
   onPause,
   onSetActiveLayer,
@@ -89,10 +97,10 @@ export default function HudOverlay({
       }}
     >
       {/* TOP PERIMETER BAR: Telemetry Cluster (Left) + Utility Cluster (Right) */}
-      <div className="w-full max-w-5xl mx-auto flex items-center justify-between gap-2 px-1">
+      <div className="w-full max-w-5xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2 px-1">
         {/* Left Telemetry Cluster */}
         <div
-          className="pointer-events-auto flex items-center gap-2.5 sm:gap-4 px-3 py-1.5 rounded-xl shadow-lg"
+          className="pointer-events-auto flex items-center gap-2 sm:gap-3.5 px-2.5 sm:px-3 py-1.5 rounded-xl shadow-lg min-h-[46px]"
           style={{
             backgroundColor: theme.ui.panelBg,
             border: `1.5px solid ${theme.ui.panelBorder}`,
@@ -119,12 +127,12 @@ export default function HudOverlay({
                 strokeWidth="1.5"
               />
             </svg>
-            <span className="font-bold text-sm tracking-tight hidden xs:inline">
+            <span className="font-bold text-sm tracking-tight hidden sm:inline">
               KUBO
             </span>
           </div>
 
-          <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs font-mono tabular-nums whitespace-nowrap">
             <span
               className="font-semibold"
               data-testid="hud-progress"
@@ -144,13 +152,13 @@ export default function HudOverlay({
             </span>
             <span
               aria-hidden="true"
-              className="hidden sm:inline"
+              className="hidden md:inline"
               style={{ color: theme.ui.textMuted }}
             >
               ·
             </span>
             <span
-              className="hidden sm:inline capitalize"
+              className="hidden md:inline capitalize"
               style={{ color: theme.ui.textSecondary }}
             >
               {mode === 'cube4' ? '4×4×4' : '9×9'} {difficulty}
@@ -159,7 +167,7 @@ export default function HudOverlay({
 
           {conflictCount > 0 && (
             <div
-              className="px-2 py-0.5 rounded-md text-[11px] font-bold font-mono tabular-nums"
+              className="px-2 py-0.5 rounded-md text-[11px] font-bold font-mono tabular-nums whitespace-nowrap"
               style={{
                 backgroundColor: theme.ui.dangerBg,
                 color: theme.ui.dangerText,
@@ -172,7 +180,7 @@ export default function HudOverlay({
           )}
         </div>
 
-        {/* Right Quick Utility Controls (Theme, Camera, Mute, Pause) */}
+        {/* Right Quick Utility Controls (Zoom, Theme, Camera, Mute, Pause) */}
         <div
           className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl shadow-lg"
           style={{
@@ -180,6 +188,72 @@ export default function HudOverlay({
             border: `1.5px solid ${theme.ui.panelBorder}`,
           }}
         >
+          {/* Desktop Quick Board Zoom Controls (- / 100% Fit / +) with Keyboard Shortcut Tooltips */}
+          <div
+            className="hidden sm:flex items-center gap-0.5 pr-1 mr-0.5 border-r"
+            style={{ borderColor: theme.ui.panelBorder }}
+            role="group"
+            aria-label="Board Zoom Controls"
+          >
+            <button
+              type="button"
+              tabIndex={-1}
+              title="Zoom Out (Shortcut: -)"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onZoomOut();
+              }}
+              aria-label="Zoom Out Board"
+              className="min-h-[40px] min-w-[36px] px-2 rounded-lg text-sm font-mono font-bold flex items-center justify-center transition-transform active:scale-95"
+              style={{
+                backgroundColor: theme.ui.buttonBg,
+                color: theme.ui.buttonText,
+              }}
+            >
+              −
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              title="Reset Zoom to Fit (Shortcut: F)"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onResetZoom();
+              }}
+              aria-label="Reset Board Zoom"
+              data-testid="hud-zoom-percent"
+              className="min-h-[40px] min-w-[52px] px-2 rounded-lg text-xs font-mono font-semibold tabular-nums flex items-center justify-center transition-transform active:scale-95 whitespace-nowrap"
+              style={{
+                backgroundColor:
+                  zoomPercent !== 100
+                    ? theme.ui.accentSoftBg
+                    : theme.ui.buttonBg,
+                color: theme.ui.textPrimary,
+              }}
+            >
+              {zoomPercent}%
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              title="Zoom In (Shortcut: +)"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onZoomIn();
+              }}
+              aria-label="Zoom In Board"
+              className="min-h-[40px] min-w-[36px] px-2 rounded-lg text-sm font-mono font-bold flex items-center justify-center transition-transform active:scale-95"
+              style={{
+                backgroundColor: theme.ui.buttonBg,
+                color: theme.ui.buttonText,
+              }}
+            >
+              +
+            </button>
+          </div>
+
           <button
             type="button"
             tabIndex={-1}
@@ -204,7 +278,7 @@ export default function HudOverlay({
               <circle cx="12" cy="12" r="9" />
               <path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" />
             </svg>
-            <span className="hidden sm:inline">{theme.shortLabel}</span>
+            <span className="hidden md:inline">{theme.shortLabel}</span>
           </button>
 
           <button
@@ -307,11 +381,11 @@ export default function HudOverlay({
 
       {/* BOTTOM COLLAPSIBLE TOUCH DOCK (Zero Viewport Occlusion) */}
       <div className="w-full max-w-2xl mx-auto flex flex-col items-center px-1">
-        {/* Collapse / Expand Drawer Handle */}
-        <div className="pointer-events-auto flex items-center gap-2 mb-1">
+        {/* Collapse / Expand Drawer Handle + Mobile Thumb Zoom Bar */}
+        <div className="pointer-events-auto flex items-center justify-center flex-wrap gap-1.5 mb-1">
           {selectedCell && (
             <div
-              className="px-2.5 py-1 rounded-lg text-[11px] font-mono tabular-nums shadow"
+              className="min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-mono tabular-nums shadow flex items-center whitespace-nowrap"
               style={{
                 backgroundColor: theme.ui.panelBg,
                 color: theme.ui.textSecondary,
@@ -323,9 +397,72 @@ export default function HudOverlay({
                     selectedCell.x + 1
                   }`
                 : `R${selectedCell.z + 1} · C${selectedCell.x + 1}`}
-              {selectedCell.given ? ' · Fixed Clue' : ''}
+              {selectedCell.given ? ' · Fixed' : ''}
             </div>
           )}
+
+          {/* Mobile Thumb-Friendly Zoom Controls (visible on < 640px) */}
+          <div
+            className="sm:hidden flex items-center gap-0.5 p-0.5 rounded-lg shadow"
+            style={{
+              backgroundColor: theme.ui.panelBg,
+              border: `1px solid ${theme.ui.panelBorder}`,
+            }}
+            role="group"
+            aria-label="Mobile Board Zoom Controls"
+          >
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onZoomOut();
+              }}
+              aria-label="Zoom Out"
+              className="min-h-[34px] min-w-[34px] rounded-md text-xs font-mono font-bold flex items-center justify-center active:scale-95"
+              style={{
+                backgroundColor: theme.ui.buttonBg,
+                color: theme.ui.buttonText,
+              }}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onResetZoom();
+              }}
+              aria-label="Reset Zoom"
+              className="min-h-[34px] px-2 rounded-md text-[11px] font-mono font-semibold tabular-nums flex items-center justify-center active:scale-95"
+              style={{
+                backgroundColor:
+                  zoomPercent !== 100
+                    ? theme.ui.accentSoftBg
+                    : 'transparent',
+                color: theme.ui.textSecondary,
+              }}
+            >
+              {zoomPercent}%
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onZoomIn();
+              }}
+              aria-label="Zoom In"
+              className="min-h-[34px] min-w-[34px] rounded-md text-xs font-mono font-bold flex items-center justify-center active:scale-95"
+              style={{
+                backgroundColor: theme.ui.buttonBg,
+                color: theme.ui.buttonText,
+              }}
+            >
+              +
+            </button>
+          </div>
 
           <button
             type="button"
@@ -338,7 +475,7 @@ export default function HudOverlay({
             aria-label={
               dockCollapsed ? 'Show Controls Dock' : 'Hide Controls Dock'
             }
-            className="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold shadow flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
+            className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold shadow flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
             style={{
               backgroundColor: theme.ui.panelBg,
               color: theme.ui.textSecondary,

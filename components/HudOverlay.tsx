@@ -7,6 +7,7 @@ import {
   CellData,
   Difficulty,
   GameMode,
+  HubTab,
 } from '../game/types';
 
 interface HudOverlayProps {
@@ -25,6 +26,8 @@ interface HudOverlayProps {
   layerSpread: number;
   dockCollapsed: boolean;
   remainingCounts: Record<number, number>;
+  isDailyChallenge?: boolean;
+  isAuthenticated?: boolean;
   onPlaceDigit: (digit: number) => void;
   onToggleNotesMode: () => void;
   onUndo: () => void;
@@ -37,6 +40,7 @@ interface HudOverlayProps {
   onResetZoom: () => void;
   onToggleMute: () => void;
   onPause: () => void;
+  onOpenHub: (tab: HubTab) => void;
   onSetActiveLayer: (layer: number | null) => void;
   onSetLayerSpread: (spread: number) => void;
   onToggleDockCollapsed: () => void;
@@ -64,6 +68,8 @@ export default function HudOverlay({
   layerSpread,
   dockCollapsed,
   remainingCounts,
+  isDailyChallenge = false,
+  isAuthenticated = false,
   onPlaceDigit,
   onToggleNotesMode,
   onUndo,
@@ -76,6 +82,7 @@ export default function HudOverlay({
   onResetZoom,
   onToggleMute,
   onPause,
+  onOpenHub,
   onSetActiveLayer,
   onSetLayerSpread,
   onToggleDockCollapsed,
@@ -163,6 +170,17 @@ export default function HudOverlay({
             >
               {mode === 'cube4' ? '4×4×4' : '9×9'} {difficulty}
             </span>
+            {isDailyChallenge && (
+              <span
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold"
+                style={{
+                  backgroundColor: theme.ui.accentSoftBg,
+                  color: theme.ui.accentBg,
+                }}
+              >
+                DAILY
+              </span>
+            )}
           </div>
 
           {conflictCount > 0 && (
@@ -350,6 +368,44 @@ export default function HudOverlay({
                 <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
               </svg>
             )}
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            title="Login, Statistik & Papan Ranking (Shortcut: L)"
+            data-testid="hud-open-hub"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenHub('ranking');
+            }}
+            aria-label="Open Ranking and Statistics Hub"
+            className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
+            style={{
+              backgroundColor: isAuthenticated
+                ? theme.ui.accentSoftBg
+                : theme.ui.buttonBg,
+              color: theme.ui.buttonText,
+              border: isAuthenticated
+                ? `1px solid ${theme.ui.accentBorder}`
+                : '1px solid transparent',
+            }}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              className="w-4 h-4 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+              <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+              <path d="M4 22h16" />
+              <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+              <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+              <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+            </svg>
+            <span className="hidden lg:inline">Rank</span>
           </button>
 
           <button

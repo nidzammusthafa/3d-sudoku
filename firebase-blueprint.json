@@ -1,0 +1,318 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private owner-only user profile and career 3D Sudoku statistics.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name chosen by or synced from Google Auth.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Avatar URL for the player.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "preferredTheme": {
+          "type": "string",
+          "description": "Preferred 3D visual and audio synthesizer theme.",
+          "enum": ["normal", "battle", "cute"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "totalGamesWon": {
+          "type": "integer",
+          "description": "Total completed puzzles across all modes."
+        },
+        "cube4Wins": {
+          "type": "integer",
+          "description": "Total completed Cube 4x4x4 puzzles."
+        },
+        "classic9Wins": {
+          "type": "integer",
+          "description": "Total completed Monolith 9x9 puzzles."
+        },
+        "flawlessWins": {
+          "type": "integer",
+          "description": "Total puzzles solved with 0 hints and 0 conflicts."
+        },
+        "currentStreak": {
+          "type": "integer",
+          "description": "Current consecutive win streak."
+        },
+        "bestStreak": {
+          "type": "integer",
+          "description": "Highest consecutive win streak."
+        },
+        "totalScore": {
+          "type": "integer",
+          "description": "Cumulative KUBO architectural rating score."
+        },
+        "bestTimeCube4": {
+          "type": "integer",
+          "description": "Fastest Cube 4x4x4 solve time in seconds (0 if none)."
+        },
+        "bestTimeClassic9": {
+          "type": "integer",
+          "description": "Fastest Monolith 9x9 solve time in seconds (0 if none)."
+        },
+        "totalPlaySeconds": {
+          "type": "integer",
+          "description": "Total cumulative active puzzle solving time in seconds."
+        },
+        "lastPlayedDate": {
+          "type": "string",
+          "description": "ISO date key YYYY-MM-DD of last completed game.",
+          "minLength": 0,
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "preferredTheme",
+        "totalGamesWon",
+        "cube4Wins",
+        "classic9Wins",
+        "flawlessWins",
+        "currentStreak",
+        "bestStreak",
+        "totalScore",
+        "bestTimeCube4",
+        "bestTimeClassic9",
+        "totalPlaySeconds",
+        "lastPlayedDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Immutable individual puzzle completion record stored under a user profile.",
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string",
+          "description": "Unique identifier for the match.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "description": "3D spatial mode played.",
+          "enum": ["cube4", "classic9"],
+          "minLength": 5,
+          "maxLength": 16
+        },
+        "difficulty": {
+          "type": "string",
+          "description": "Difficulty preset played.",
+          "enum": ["calm", "balanced", "master"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "elapsedSeconds": {
+          "type": "integer",
+          "description": "Duration in seconds to solve the puzzle."
+        },
+        "hintsUsed": {
+          "type": "integer",
+          "description": "Number of smart hints used."
+        },
+        "conflictsCount": {
+          "type": "integer",
+          "description": "Number of constraint conflicts triggered."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Calculated performance score for this match."
+        },
+        "isDailyChallenge": {
+          "type": "boolean",
+          "description": "Whether this match was the seeded Daily 3D Challenge."
+        },
+        "dailyDateKey": {
+          "type": "string",
+          "description": "Date key YYYY-MM-DD for daily challenge or 'standard'.",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of match completion."
+        }
+      },
+      "required": [
+        "matchId",
+        "uid",
+        "mode",
+        "difficulty",
+        "elapsedSeconds",
+        "hintsUsed",
+        "conflictsCount",
+        "score",
+        "isDailyChallenge",
+        "dailyDateKey",
+        "createdAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII global leaderboard ranking record per player, mode, and difficulty.",
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "type": "string",
+          "description": "Composite key {uid}_{mode}_{difficulty}.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Player Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public player display name (no PII/email).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Public player avatar URL.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "mode": {
+          "type": "string",
+          "description": "Spatial mode for this leaderboard bucket.",
+          "enum": ["cube4", "classic9"],
+          "minLength": 5,
+          "maxLength": 16
+        },
+        "difficulty": {
+          "type": "string",
+          "description": "Difficulty tier for this leaderboard bucket.",
+          "enum": ["calm", "balanced", "master"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "bestTimeSeconds": {
+          "type": "integer",
+          "description": "Best solve duration in seconds in this category."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Highest single-match architectural score in this category."
+        },
+        "hintsUsed": {
+          "type": "integer",
+          "description": "Hints used in the best run."
+        },
+        "flawless": {
+          "type": "boolean",
+          "description": "Whether the best run had zero hints and zero conflicts."
+        },
+        "gamesWonInBucket": {
+          "type": "integer",
+          "description": "Total wins achieved by this player in this mode+difficulty bucket."
+        },
+        "rankTier": {
+          "type": "string",
+          "description": "Earned architectural title.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Explicit query boundary discriminator ('public').",
+          "enum": ["public"],
+          "minLength": 6,
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial entry."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest personal record update."
+        }
+      },
+      "required": [
+        "entryId",
+        "uid",
+        "displayName",
+        "photoURL",
+        "mode",
+        "difficulty",
+        "bestTimeSeconds",
+        "score",
+        "hintsUsed",
+        "flawless",
+        "gamesWonInBucket",
+        "rankTier",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-isolated player profile and cumulative career statistics."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/MatchRecord"
+      },
+      "description": "Owner-isolated subcollection of completed 3D Sudoku matches."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public non-PII global leaderboard records per player, mode, and difficulty."
+    }
+  }
+}

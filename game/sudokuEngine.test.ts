@@ -103,3 +103,123 @@ test('6. Theme registry contains complete 3D & UI configurations for Normal, Bat
   assert.equal(THEMES.battle.world.ornamentStyle, 'crosshair');
   assert.equal(THEMES.cute.world.ornamentStyle, 'sparkle');
 });
+
+test('7. Career score calculator and Architect Rank Tier progression evaluate accurately', async () => {
+  const {
+    calculateMatchScore,
+    getArchitectRankTier,
+  } = await import('./careerEngine');
+
+  const flawlessFastScore = calculateMatchScore({
+    mode: 'cube4',
+    difficulty: 'master',
+    elapsedSeconds: 90,
+    hintsUsed: 0,
+    conflictsCount: 0,
+    isDailyChallenge: true,
+  });
+
+  const penalizedSlowScore = calculateMatchScore({
+    mode: 'cube4',
+    difficulty: 'master',
+    elapsedSeconds: 600,
+    hintsUsed: 3,
+    conflictsCount: 4,
+    isDailyChallenge: false,
+  });
+
+  assert.ok(flawlessFastScore > penalizedSlowScore, 'Flawless fast daily run must score higher');
+  assert.ok(flawlessFastScore >= 3000);
+  assert.ok(penalizedSlowScore >= 150);
+
+  const tier1 = getArchitectRankTier(500);
+  assert.equal(tier1.title, 'Apprentice Drafter');
+  assert.equal(tier1.tierIndex, 1);
+
+  const tier5 = getArchitectRankTier(25000);
+  assert.equal(tier5.title, 'Grand Architect');
+  assert.equal(tier5.tierIndex, 5);
+  assert.equal(tier5.progressPercent, 100);
+});
+
+test('8. Profile match win aggregation and 10 achievements evaluation unlock expected medals', async () => {
+  const {
+    applyMatchWinToProfile,
+    createInitialUserProfile,
+    evaluateAchievements,
+  } = await import('./careerEngine');
+
+  const initial = createInitialUserProfile('user_123', 'Nidzam Architect', '', 'normal');
+  const match = {
+    matchId: 'm_1',
+    uid: 'user_123',
+    mode: 'cube4' as const,
+    difficulty: 'master' as const,
+    elapsedSeconds: 95,
+    hintsUsed: 0,
+    conflictsCount: 0,
+    score: 3400,
+    isDailyChallenge: true,
+    dailyDateKey: '2026-11-30',
+    createdAtMs: 1732920000000,
+  };
+
+  const updated = applyMatchWinToProfile(initial, match);
+  assert.equal(updated.totalGamesWon, 1);
+  assert.equal(updated.cube4Wins, 1);
+  assert.equal(updated.flawlessWins, 1);
+  assert.equal(updated.bestTimeCube4, 95);
+  assert.equal(updated.totalScore, 3400);
+
+  const achievements = evaluateAchievements(updated, [match]);
+  assert.equal(achievements.length, 10);
+  const byId = Object.fromEntries(achievements.map((a) => [a.id, a.unlocked]));
+  assert.equal(byId.first_blueprint, true);
+  assert.equal(byId.flawless_precision, true);
+  assert.equal(byId.sonic_resonator, true);
+  assert.equal(byId.daily_synod, true);
+  assert.equal(byId.master_tactician, true);
+});
+
+test('9. Daily 3D Challenge seed generator and global leaderboard merger sort and filter deterministically', async () => {
+  const {
+    getDailyChallengeInfo,
+    mergeLeaderboardEntries,
+  } = await import('./careerEngine');
+
+  const d1 = getDailyChallengeInfo('2026-11-30');
+  const d2 = getDailyChallengeInfo('2026-11-30');
+  const d3 = getDailyChallengeInfo('2026-12-01');
+  assert.equal(d1.seedCube4, d2.seedCube4);
+  assert.notEqual(d1.seedCube4, d3.seedCube4);
+
+  const merged = mergeLeaderboardEntries(
+    [
+      {
+        entryId: 'cloud_top_cube4_master',
+        uid: 'cloud_top',
+        displayName: 'Cloud Champion',
+        photoURL: '',
+        mode: 'cube4',
+        difficulty: 'master',
+        bestTimeSeconds: 70,
+        score: 9999,
+        hintsUsed: 0,
+        flawless: true,
+        gamesWonInBucket: 5,
+        rankTier: 'Grand Architect',
+        visibility: 'public',
+        updatedAtMs: 1732920000000,
+      },
+    ],
+    [],
+    'cube4',
+    'master'
+  );
+
+  assert.ok(merged.length >= 2);
+  assert.equal(merged[0].displayName, 'Cloud Champion');
+  assert.equal(merged[0].score, 9999);
+  assert.ok(merged.every((e) => e.mode === 'cube4' && e.difficulty === 'master'));
+});
+

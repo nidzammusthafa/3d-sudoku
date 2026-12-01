@@ -1,0 +1,6 @@
+{
+  "name": "KUBO — Architectural 3D Sudoku",
+  "description": "Interactive 3D spatial Sudoku puzzle game featuring volumetric Cube 4x4x4 and sculpted Monolith 9x9 modes, three real-time visual and procedural audio themes (Normal Studio, Battle Tactical, Cute Pastel), and mobile-first touch ergonomics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1402 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { arePeers } from '../game/sudokuEngine';
+import { THEMES, ThemeConfig } from '../game/themes';
+import {
+  CameraPreset,
+  CellData,
+  GameMode,
+  GameThemeId,
+} from '../game/types';
+import {
+  createContactShadowTexture,
+  createMicroBumpTexture,
+  createStudioFloorTexture,
+  getTileFaceTexture,
+} from './textures';
+
+export interface SceneCallbacks {
+  onSelectCell: (cellId: string) => void;
+  onOpenRadialWheel: (cellId: string, screenX: number, screenY: number) => void;
+}
+
+interface TileVisualNode {
+  cellId: string;
+  x: number;
+  y: number;
+  z: number;
+  group: THREE.Group;
+  bodyMesh: THREE.Mesh;
+  frameMesh: THREE.Mesh;
+  topCapMesh: THREE.Mesh;
+  frontCapMesh: THREE.Mesh;
+  hitProxyMesh: THREE.Mesh;
+  bodyMat: THREE.MeshStandardMaterial;
+  frameMat: THREE.MeshStandardMaterial;
+  capMat: THREE.MeshStandardMaterial;
+  baseX: number;
+  baseZ: number;
+  layerIndex: number;
+  currentY: number;
+  targetY: number;
+  currentScale: number;
+  targetScale: number;
+  pulseVelocity: number;
+  targetOpacity: number;
+  currentOpacity: number;
+}
+
+const PARTICLE_POOL_SIZE = 72;
+
+// Pre-allocated scratch math objects (Zero GC in render loop)
+const _vec3A = new THREE.Vector3();
+const _vec3B = new THREE.Vector3();
+const _vec3Proj = new THREE.Vector3();
+const _mat4 = new THREE.Matrix4();
+const _quat = new THREE.Quaternion();
+const _scaleVec = new THREE.Vector3();
+const _color = new THREE.Color();
+
+export class SudokuSceneManager {
+  private container: HTMLElement;
+  private callbacks: SceneCallbacks;
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private maxAnisotropy: number;
+
+  // Lighting & environment
+  private keyLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+  private floorMesh: THREE.Mesh;
+  private floorMat: THREE.MeshStandardMaterial;
+  private contactShadowMesh: THREE.Mesh;
+
+  // Board Hierarchy
+  private boardRoot: THREE.Group;
+  private architectureGroup: THREE.Group;
+  private tilesGroup: THREE.Group;
+  private beamsGroup: THREE.Group;
+  private selectionHalo: THREE.Mesh;
+
+  // Shared Geometries
+  private tileBodyGeo: THREE.BufferGeometry;
+  private tileFrameGeo: THREE.BufferGeometry;
+  private tileCapGeo: THREE.PlaneGeometry;
+  private tileFrontCapGeo: THREE.PlaneGeometry;
+  private hitProxyGeo: THREE.BoxGeometry;
+  private pillarLatheGeo: THREE.LatheGeometry;
+  private bumpTexture: THREE.CanvasTexture;
+
+  // Active State
+  private mode: GameMode = 'cube4';
+  private theme: ThemeConfig = THEMES.normal;
+  private cells: CellData[] = [];
+  private selectedCellId: string | null = null;
+  private activeLayer: number | null = null; // null = All, 0..3 = isolated layer
+  private layerSpread = 0.42; // 0..1
+  private currentSpread = 0.42;
+  private isTitleShowcase = true;
+
+  // Visual tile map & raycasting
+  private tileNodes = new Map<string, TileVisualNode>();
+  private hitProxies: THREE.Mesh[] = [];
+  private raycaster = new THREE.Raycaster();
+  private pointerNDC = new THREE.Vector2();
+
+  // Camera transition state
+  private cameraTransitionActive = false;
+  private desiredCamPos = new THREE.Vector3(7.2, 6.8, 8.2);
+  private desiredLookTarget = new THREE.Vector3(0, 0.3, 0);
+
+  // Zero-GC Particle Ring Buffer
+  private particleMesh: THREE.InstancedMesh;
+  private particlePositions = new Float32Array(PARTICLE_POOL_SIZE * 3);
+  private particleVelocities = new Float32Array(PARTICLE_POOL_SIZE * 3);
+  private particleAges = new Float32Array(PARTICLE_POOL_SIZE);
+  private particleMaxAges = new Float32Array(PARTICLE_POOL_SIZE);
+  private particleCursor = 0;
+
+  // Pointer & Long-Press Disambiguation
+  private pointerDownPos = { x: 0, y: 0 };
+  private pointerDownTime = 0;
+  private pointerMoved = false;
+  private longPressTimer: number | null = null;
+  private lastTapTime = 0;
+  private lastTapCellId: string | null = null;
+
+  // Loop & lifecycle
+  private clock = new THREE.Clock();
+  private frameId = 0;
+  private disposed = false;
+  private resizeObserver: ResizeObserver;
+
+  constructor(container: HTMLElement, callbacks: SceneCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    // 1. Detect software WebGL from GPU renderer string
+    this.isSoftwareGl = (() => {
+      try {
+        const probeCanvas = document.createElement('canvas');
+        const gl = probeCanvas.getContext('webgl2');
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param));
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    // 2. Initialize WebGLRenderer
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const width = Math.max(1, container.clientWidth || window.innerWidth);
+    const height = Math.max(1, container.clientHeight || window.innerHeight);
+    this.renderer.setSize(width, height);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.setAttribute('data-testid', 'kubo-3d-canvas');
+    container.appendChild(this.renderer.domElement);
+
+    this.maxAnisotropy = Math.min(
+      8,
+      this.renderer.capabilities.getMaxAnisotropy() || 1
+    );
+
+    // 3. Initialize Scene & Mandatory Studio RoomEnvironment
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(this.theme.world.bgHex);
+    this.scene.fog = new THREE.FogExp2(this.theme.world.fogHex, 0.026);
+
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmremGenerator.fromScene(
+      new RoomEnvironment(),
+      0.04
+    ).texture;
+    pmremGenerator.dispose();
+
+    // 4. Camera & OrbitControls
+    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);
+    this.camera.position.set(7.5, 6.8, 8.5);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.07;
+    this.controls.enablePan = false;
+    this.controls.minDistance = 4.2;
+    this.controls.maxDistance = 22;
+    this.controls.maxPolarAngle = Math.PI * 0.48;
+    this.controls.minPolarAngle = 0.12;
+    this.controls.addEventListener('start', () => {
+      this.cameraTransitionActive = false;
+    });
+
+    // 5. Studio 3-Point Lighting Rig
+    this.hemiLight = new THREE.HemisphereLight(
+      this.theme.world.hemiSkyHex,
+      this.theme.world.hemiGroundHex,
+      this.theme.world.hemiIntensity
+    );
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(
+      this.theme.world.keyLightHex,
+      this.theme.world.keyLightIntensity
+    );
+    this.keyLight.position.set(8, 14, 9);
+    this.keyLight.castShadow = !this.isSoftwareGl;
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.camera.near = 1;
+    this.keyLight.shadow.camera.far = 35;
+    const d = 8.5;
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.02;
+    this.scene.add(this.keyLight);
+
+    this.rimLight = new THREE.DirectionalLight(
+      this.theme.world.rimLightHex,
+      this.theme.world.rimLightIntensity
+    );
+    this.rimLight.position.set(-8, 6, -9);
+    this.scene.add(this.rimLight);
+
+    // 6. Ground Studio Floor & Contact Shadow Plane (disjoint Y depth to prevent Z-fighting)
+    const floorY = -2.65;
+    this.bumpTexture = createMicroBumpTexture();
+    const floorTex = createStudioFloorTexture(this.theme, this.maxAnisotropy);
+    this.floorMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: floorTex,
+      roughness: 0.78,
+      metalness: 0.12,
+      bumpMap: this.bumpTexture,
+      bumpScale: 0.008,
+    });
+    this.floorMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(64, 64),
+      this.floorMat
+    );
+    this.floorMesh.rotation.x = -Math.PI / 2;
+    this.floorMesh.position.y = floorY;
+    this.floorMesh.receiveShadow = !this.isSoftwareGl;
+    this.scene.add(this.floorMesh);
+
+    const shadowTex = createContactShadowTexture();
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.contactShadowMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.5, 11.5),
+      shadowMat
+    );
+    this.contactShadowMesh.rotation.x = -Math.PI / 2;
+    this.contactShadowMesh.position.y = floorY + 0.02;
+    this.scene.add(this.contactShadowMesh);
+
+    // 7. Shared Procedural Geometries (Composite Multi-Part Tile & Turned Pillars)
+    this.tileBodyGeo = this.createChamferedTileGeometry(0.76, 0.28, 0.05);
+    this.tileFrameGeo = this.createChamferedTileGeometry(0.68, 0.305, 0.03);
+    this.tileCapGeo = new THREE.PlaneGeometry(0.63, 0.63);
+    this.tileFrontCapGeo = new THREE.PlaneGeometry(0.56, 0.2);
+    this.hitProxyGeo = new THREE.BoxGeometry(0.84, 0.38, 0.84);
+    this.pillarLatheGeo = this.createArchitecturalPillarGeometry();
+
+    // 8. Scene Groups
+    this.boardRoot = new THREE.Group();
+    this.architectureGroup = new THREE.Group();
+    this.tilesGroup = new THREE.Group();
+    this.beamsGroup = new THREE.Group();
+    this.boardRoot.add(this.architectureGroup);
+    this.boardRoot.add(this.tilesGroup);
+    this.boardRoot.add(this.beamsGroup);
+    this.scene.add(this.boardRoot);
+
+    // Selection Halo Ring
+    const haloGeo = new THREE.RingGeometry(0.42, 0.49, 32);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: this.theme.world.beamSelectedHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    this.selectionHalo = new THREE.Mesh(haloGeo, haloMat);
+    this.selectionHalo.rotation.x = -Math.PI / 2;
+    this.selectionHalo.visible = false;
+    this.boardRoot.add(this.selectionHalo);
+
+    // 9. Zero-GC Pooled Particle System
+    const partGeo = new THREE.OctahedronGeometry(0.065, 0);
+    const partMat = new THREE.MeshStandardMaterial({
+      color: this.theme.world.beamSelectedHex,
+      emissive: this.theme.world.beamSelectedHex,
+      emissiveIntensity: 0.65,
+      roughness: 0.2,
+      metalness: 0.5,
+    });
+    this.particleMesh = new THREE.InstancedMesh(
+      partGeo,
+      partMat,
+      PARTICLE_POOL_SIZE
+    );
+    this.particleMesh.frustumCulled = false;
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      this.particleAges[i] = 999;
+      this.particleMaxAges[i] = 1;
+      _mat4.makeScale(0, 0, 0);
+      this.particleMesh.setMatrixAt(i, _mat4);
+    }
+    this.particleMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.particleMesh);
+
+    // Configure Raycaster to Layer 1 (dedicated hit proxies)
+    this.raycaster.layers.set(1);
+
+    // 10. Bind Pointer & Resize Events
+    this.bindPointerEvents();
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(this.container);
+    this.handleResize();
+
+    // Pre-warm shaders on hardware GPU
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // Start render loop
+    this.startLoop();
+  }
+
+  /**
+   * Builds a bevelled ExtrudeGeometry prism centered at (0, 0, 0) aligned horizontally
+   */
+  private createChamferedTileGeometry(
+    width: number,
+    height: number,
+    bevel: number
+  ): THREE.BufferGeometry {
+    const w = width - bevel * 2;
+    const r = bevel;
+    const shape = new THREE.Shape();
+    const hw = w / 2;
+    shape.moveTo(-hw + r, -hw);
+    shape.lineTo(hw - r, -hw);
+    shape.quadraticCurveTo(hw, -hw, hw, -hw + r);
+    shape.lineTo(hw, hw - r);
+    shape.quadraticCurveTo(hw, hw, hw - r, hw);
+    shape.lineTo(-hw + r, hw);
+    shape.quadraticCurveTo(-hw, hw, -hw, hw - r);
+    shape.lineTo(-hw, -hw + r);
+    shape.quadraticCurveTo(-hw, -hw, -hw + r, -hw);
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: Math.max(0.04, height - bevel * 2),
+      bevelEnabled: true,
+      bevelSegments: 2,
+      steps: 1,
+      bevelSize: bevel,
+      bevelThickness: bevel,
+    });
+    geo.rotateX(Math.PI / 2);
+    geo.center();
+    return geo;
+  }
+
+  /**
+   * Creates a turned LatheGeometry profile for architectural corner columns
+   */
+  private createArchitecturalPillarGeometry(): THREE.LatheGeometry {
+    const pts: THREE.Vector2[] = [
+      new THREE.Vector2(0.16, 0.0),
+      new THREE.Vector2(0.16, 0.06),
+      new THREE.Vector2(0.11, 0.1),
+      new THREE.Vector2(0.085, 0.16),
+      new THREE.Vector2(0.085, 0.84),
+      new THREE.Vector2(0.11, 0.9),
+      new THREE.Vector2(0.15, 0.95),
+      new THREE.Vector2(0.15, 1.0),
+    ];
+    return new THREE.LatheGeometry(pts, 16);
+  }
+
+  /**
+   * Rebuilds the 3D board architecture and composite tiles when starting or switching modes
+   */
+  public loadPuzzle(
+    mode: GameMode,
+    cells: CellData[],
+    selectedCellId: string | null
+  ): void {
+    this.mode = mode;
+    this.cells = cells;
+    this.selectedCellId = selectedCellId;
+    this.activeLayer = null;
+
+    // Clear previous tiles
+    this.tileNodes.forEach((node) => {
+      node.bodyMat.dispose();
+      node.frameMat.dispose();
+      node.capMat.dispose();
+    });
+    this.tileNodes.clear();
+    this.hitProxies = [];
+    this.tilesGroup.clear();
+    this.architectureGroup.clear();
+    this.beamsGroup.clear();
+
+    const maxDigit = mode === 'cube4' ? 4 : 9;
+    const spacing = mode === 'cube4' ? 1.12 : 0.94;
+    const boxGap = mode === 'cube4' ? 0.22 : 0.2;
+
+    // Helper to compute centered X or Z coordinate with sub-box gap
+    const computeAxisPos = (idx: number): number => {
+      if (mode === 'cube4') {
+        const boxIdx = Math.floor(idx / 2);
+        const raw = idx * spacing + boxIdx * boxGap;
+        const centerOffset = (3 * spacing + boxGap) / 2;
+        return raw - centerOffset;
+      } else {
+        const boxIdx = Math.floor(idx / 3);
+        const raw = idx * spacing + boxIdx * boxGap;
+        const centerOffset = (8 * spacing + 2 * boxGap) / 2;
+        return raw - centerOffset;
+      }
+    };
+
+    // Build Architectural Pedestal & Corner Pillars (3-12 part composite structure)
+    this.buildBoardArchitecture(mode);
+
+    // Create composite 4-part Group for each cell
+    for (const cell of cells) {
+      const baseX = computeAxisPos(cell.x);
+      const baseZ = computeAxisPos(cell.z);
+      const targetY = this.computeLayerY(cell.y);
+
+      const group = new THREE.Group();
+      group.position.set(baseX, targetY, baseZ);
+
+      // Part 1: Chamfered Plinth Body
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: cell.given
+          ? this.theme.world.tileGivenBodyHex
+          : this.theme.world.tileUserBodyHex,
+        roughness: cell.given
+          ? this.theme.world.tileRoughnessGiven
+          : this.theme.world.tileRoughnessUser,
+        metalness: cell.given
+          ? this.theme.world.tileMetalnessGiven
+          : this.theme.world.tileMetalnessUser,
+        bumpMap: this.bumpTexture,
+        bumpScale: 0.004,
+        transparent: true,
+        opacity: 1,
+      });
+      const bodyMesh = new THREE.Mesh(this.tileBodyGeo, bodyMat);
+      bodyMesh.castShadow = !this.isSoftwareGl;
+      bodyMesh.receiveShadow = !this.isSoftwareGl;
+      group.add(bodyMesh);
+
+      // Part 2: Metallic / Accent Collar Frame
+      const frameMat = new THREE.MeshStandardMaterial({
+        color: this.theme.world.tileBevelHex,
+        roughness: 0.25,
+        metalness: 0.72,
+        transparent: true,
+        opacity: 1,
+      });
+      const frameMesh = new THREE.Mesh(this.tileFrameGeo, frameMat);
+      group.add(frameMesh);
+
+      // Part 3: Top Ceramic Face Plate
+      const faceTex = getTileFaceTexture(
+        {
+          value: cell.value,
+          given: cell.given,
+          notes: cell.notes,
+          conflict: cell.conflict,
+          selected: cell.id === selectedCellId,
+          maxDigit,
+          theme: this.theme,
+        },
+        this.maxAnisotropy
+      );
+      const capMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: faceTex,
+        roughness: 0.24,
+        metalness: 0.05,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+        transparent: true,
+        opacity: 1,
+      });
+      const topCapMesh = new THREE.Mesh(this.tileCapGeo, capMat);
+      topCapMesh.rotation.x = -Math.PI / 2;
+      topCapMesh.position.y = 0.156;
+      group.add(topCapMesh);
+
+      // Part 4: Front Edge Readout Plaque (visible when viewing Cube layers from low angle)
+      const frontCapMesh = new THREE.Mesh(this.tileFrontCapGeo, capMat);
+      frontCapMesh.position.set(0, 0, 0.385);
+      group.add(frontCapMesh);
+
+      // Part 5: Dedicated Layer-1 Raycast Collision Box
+      const hitProxyMesh = new THREE.Mesh(
+        this.hitProxyGeo,
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitProxyMesh.layers.set(1);
+      hitProxyMesh.userData.cellId = cell.id;
+      group.add(hitProxyMesh);
+      this.hitProxies.push(hitProxyMesh);
+
+      this.tilesGroup.add(group);
+
+      this.tileNodes.set(cell.id, {
+        cellId: cell.id,
+        x: cell.x,
+        y: cell.y,
+        z: cell.z,
+        group,
+        bodyMesh,
+        frameMesh,
+        topCapMesh,
+        frontCapMesh,
+        hitProxyMesh,
+        bodyMat,
+        frameMat,
+        capMat,
+        baseX,
+        baseZ,
+        layerIndex: cell.y,
+        currentY: targetY,
+        targetY,
+        currentScale: 1,
+        targetScale: 1,
+        pulseVelocity: 0,
+        targetOpacity: 1,
+        currentOpacity: 1,
+      });
+    }
+
+    this.updateTilesVisualState(cells, selectedCellId);
+    this.frameCameraForViewport(true);
+  }
+
+  /**
+   * Builds theme-specific 3D pedestal base, sub-grid dividers, and corner columns with finials
+   */
+  private buildBoardArchitecture(mode: GameMode): void {
+    this.architectureGroup.clear();
+
+    const pillarMat = new THREE.MeshStandardMaterial({
+      color: this.theme.world.pillarHex,
+      metalness: this.theme.world.pillarMetalness,
+      roughness: this.theme.world.pillarRoughness,
+    });
+
+    const capMat = new THREE.MeshStandardMaterial({
+      color: this.theme.world.capHex,
+      metalness: 0.65,
+      roughness: 0.2,
+    });
+
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: this.theme.world.tileGivenBodyHex,
+      metalness: 0.35,
+      roughness: 0.55,
+      bumpMap: this.bumpTexture,
+      bumpScale: 0.005,
+    });
+
+    const span = mode === 'cube4' ? 4.8 : 9.2;
+    const baseY = -2.35;
+
+    // 1. Stepped Architectural Base Plinth (2 tiers)
+    const lowerPlinth = new THREE.Mesh(
+      new THREE.BoxGeometry(span + 0.9, 0.24, span + 0.9),
+      baseMat
+    );
+    lowerPlinth.position.set(0, baseY - 0.12, 0);
+    lowerPlinth.receiveShadow = !this.isSoftwareGl;
+    this.architectureGroup.add(lowerPlinth);
+
+    const upperTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(span + 0.55, 0.1, span + 0.55),
+      pillarMat
+    );
+    upperTrim.position.set(0, baseY + 0.05, 0);
+    this.architectureGroup.add(upperTrim);
+
+    // 2. Four Corner Architectural Columns + Theme Finials
+    const cornerOffset = span / 2 + 0.15;
+    const pillarHeight = mode === 'cube4' ? 4.9 : 0.75;
+    const corners: Array<[number, number]> = [
+      [-cornerOffset, -cornerOffset],
+      [cornerOffset, -cornerOffset],
+      [-cornerOffset, cornerOffset],
+      [cornerOffset, cornerOffset],
+    ];
+
+    for (const [cx, cz] of corners) {
+      const colGroup = new THREE.Group();
+      colGroup.position.set(cx, baseY + 0.1, cz);
+
+      const shaft = new THREE.Mesh(this.pillarLatheGeo, pillarMat);
+      shaft.scale.set(1, pillarHeight, 1);
+      shaft.castShadow = !this.isSoftwareGl;
+      colGroup.add(shaft);
+
+      // Theme-specific Top Finial Ornament
+      let finial: THREE.Mesh;
+      if (this.theme.id === 'battle') {
+        // Tactical octagonal muzzle crown
+        finial = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.2, 0.22, 8),
+          capMat
+        );
+      } else if (this.theme.id === 'cute') {
+        // Pearl sphere finial
+        finial = new THREE.Mesh(new THREE.SphereGeometry(0.19, 20, 20), capMat);
+      } else {
+        // Studio turned brass finial cone/disc
+        finial = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.06, 0.18, 0.2, 20),
+          capMat
+        );
+      }
+      finial.position.y = pillarHeight + 0.11;
+      colGroup.add(finial);
+
+      this.architectureGroup.add(colGroup);
+    }
+
+    // 3. For Classic 9x9, add sculpted 3x3 metallic sub-block divider rails
+    if (mode === 'classic9') {
+      const railY = this.computeLayerY(0) - 0.04;
+      const railPositions = [-1.51, 1.51];
+      for (const pos of railPositions) {
+        const railX = new THREE.Mesh(
+          new THREE.BoxGeometry(0.07, 0.24, span - 0.3),
+          pillarMat
+        );
+        railX.position.set(pos, railY, 0);
+        this.architectureGroup.add(railX);
+
+        const railZ = new THREE.Mesh(
+          new THREE.BoxGeometry(span - 0.3, 0.24, 0.07),
+          pillarMat
+        );
+        railZ.position.set(0, railY, pos);
+        this.architectureGroup.add(railZ);
+      }
+    }
+  }
+
+  private computeLayerY(layerIdx: number): number {
+    if (this.mode === 'classic9') {
+      return -1.95;
+    }
+    const minStep = 0.65;
+    const maxStep = 1.38;
+    const step = THREE.MathUtils.lerp(minStep, maxStep, this.currentSpread);
+    const base = -1.75;
+    return base + layerIdx * step;
+  }
+
+  /**
+   * Synchronizes tile textures, colors, constraint beams, and layer isolation with game state
+   */
+  public updateTilesVisualState(
+    cells: CellData[],
+    selectedCellId: string | null
+  ): void {
+    this.cells = cells;
+    this.selectedCellId = selectedCellId;
+    const maxDigit = this.mode === 'cube4' ? 4 : 9;
+
+    const selectedCell = selectedCellId
+      ? cells.find((c) => c.id === selectedCellId) || null
+      : null;
+
+    for (const cell of cells) {
+      const node = this.tileNodes.get(cell.id);
+      if (!node) continue;
+
+      const isSelected = cell.id === selectedCellId;
+      const isPeer = selectedCell
+        ? arePeers(selectedCell, cell, this.mode)
+        : false;
+      const isSameDigit =
+        Boolean(selectedCell && selectedCell.value > 0) &&
+        cell.value === selectedCell!.value &&
+        !isSelected;
+
+      // Update 2D Face Texture
+      const tex = getTileFaceTexture(
+        {
+          value: cell.value,
+          given: cell.given,
+          notes: cell.notes,
+          conflict: cell.conflict,
+          selected: isSelected,
+          maxDigit,
+          theme: this.theme,
+        },
+        this.maxAnisotropy
+      );
+      if (node.capMat.map !== tex) {
+        node.capMat.map = tex;
+        node.capMat.needsUpdate = true;
+      }
+
+      // Determine 3D Body Color & Emissive response
+      let bodyHex = cell.given
+        ? this.theme.world.tileGivenBodyHex
+        : cell.value > 0
+        ? this.theme.world.tileUserBodyHex
+        : this.theme.world.tileEmptyBodyHex;
+
+      let emissiveHex = 0x000000;
+      let emissiveIntensity = 0;
+
+      if (cell.conflict) {
+        bodyHex = this.theme.world.tileConflictBodyHex;
+        emissiveHex = this.theme.world.beamConflictHex;
+        emissiveIntensity = 0.35;
+      } else if (isSelected) {
+        bodyHex = this.theme.world.tileSelectedBodyHex;
+        emissiveHex = this.theme.world.beamSelectedHex;
+        emissiveIntensity = 0.32;
+      } else if (isSameDigit) {
+        bodyHex = this.theme.world.tileSameDigitBodyHex;
+        emissiveHex = this.theme.world.beamPeerHex;
+        emissiveIntensity = 0.22;
+      } else if (isPeer) {
+        bodyHex = this.theme.world.tilePeerBodyHex;
+      }
+
+      node.bodyMat.color.setHex(bodyHex);
+      node.bodyMat.emissive.setHex(emissiveHex);
+      node.bodyMat.emissiveIntensity = emissiveIntensity;
+
+      node.frameMat.color.setHex(
+        isSelected
+          ? this.theme.world.beamSelectedHex
+          : cell.conflict
+          ? this.theme.world.beamConflictHex
+          : this.theme.world.tileBevelHex
+      );
+
+      // Layer isolation opacity & scale
+      const isIsolatedOut =
+        this.mode === 'cube4' &&
+        this.activeLayer !== null &&
+        cell.y !== this.activeLayer;
+
+      node.targetOpacity = isIsolatedOut ? 0.14 : 1.0;
+      node.targetScale = isSelected ? 1.08 : isIsolatedOut ? 0.86 : 1.0;
+      node.hitProxyMesh.layers.set(isIsolatedOut ? 2 : 1);
+    }
+
+    this.rebuildConstraintBeams(selectedCell);
+  }
+
+  /**
+   * Builds 3D volumetric constraint beams (Row X, Col Z, Pillar Y) and red conflict beams
+   */
+  private rebuildConstraintBeams(selectedCell: CellData | null): void {
+    this.beamsGroup.children.forEach((child) => {
+      const mesh = child as THREE.Mesh;
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    });
+    this.beamsGroup.clear();
+
+    if (selectedCell) {
+      const selNode = this.tileNodes.get(selectedCell.id);
+      if (selNode) {
+        this.selectionHalo.visible = true;
+        this.selectionHalo.position.set(
+          selNode.baseX,
+          selNode.targetY - 0.16,
+          selNode.baseZ
+        );
+        (this.selectionHalo.material as THREE.MeshBasicMaterial).color.setHex(
+          this.theme.world.beamSelectedHex
+        );
+
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: this.theme.world.beamPeerHex,
+          transparent: true,
+          opacity: 0.34,
+          depthWrite: false,
+        });
+
+        const span = this.mode === 'cube4' ? 4.4 : 8.6;
+
+        // X-axis Row Beam
+        const rowBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.032, 0.032, span, 8),
+          beamMat
+        );
+        rowBeam.rotation.z = Math.PI / 2;
+        rowBeam.position.set(0, selNode.targetY, selNode.baseZ);
+        this.beamsGroup.add(rowBeam);
+
+        // Z-axis Column Beam
+        const colBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.032, 0.032, span, 8),
+          beamMat.clone()
+        );
+        colBeam.rotation.x = Math.PI / 2;
+        colBeam.position.set(selNode.baseX, selNode.targetY, 0);
+        this.beamsGroup.add(colBeam);
+
+        // Y-axis 3D Vertical Pillar Beam (Cube 4x4x4)
+        if (this.mode === 'cube4') {
+          const yBottom = this.computeLayerY(0);
+          const yTop = this.computeLayerY(3);
+          const h = yTop - yBottom + 0.4;
+          const pillarBeamMat = new THREE.MeshBasicMaterial({
+            color: this.theme.world.beamSelectedHex,
+            transparent: true,
+            opacity: 0.48,
+            depthWrite: false,
+          });
+          const pillarBeam = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.045, 0.045, h, 10),
+            pillarBeamMat
+          );
+          pillarBeam.position.set(
+            selNode.baseX,
+            (yBottom + yTop) / 2,
+            selNode.baseZ
+          );
+          this.beamsGroup.add(pillarBeam);
+        }
+      }
+    } else {
+      this.selectionHalo.visible = false;
+    }
+
+    // Conflict warning beams connecting violating cells
+    const conflictCells = this.cells.filter((c) => c.conflict && c.value > 0);
+    for (let i = 0; i < conflictCells.length; i++) {
+      for (let j = i + 1; j < conflictCells.length; j++) {
+        const a = conflictCells[i];
+        const b = conflictCells[j];
+        if (a.value === b.value && arePeers(a, b, this.mode)) {
+          const nodeA = this.tileNodes.get(a.id);
+          const nodeB = this.tileNodes.get(b.id);
+          if (nodeA && nodeB) {
+            _vec3A.set(nodeA.baseX, nodeA.targetY + 0.05, nodeA.baseZ);
+            _vec3B.set(nodeB.baseX, nodeB.targetY + 0.05, nodeB.baseZ);
+            const dist = _vec3A.distanceTo(_vec3B);
+            if (dist > 0.01) {
+              const confMat = new THREE.MeshBasicMaterial({
+                color: this.theme.world.beamConflictHex,
+                transparent: true,
+                opacity: 0.78,
+                depthWrite: false,
+              });
+              const cyl = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.055, 0.055, dist, 8),
+                confMat
+              );
+              cyl.position.copy(_vec3A).add(_vec3B).multiplyScalar(0.5);
+              _vec3Proj.subVectors(_vec3B, _vec3A).normalize();
+              _quat.setFromUnitVectors(new THREE.Vector3(0, 1, 0), _vec3Proj);
+              cyl.quaternion.copy(_quat);
+              this.beamsGroup.add(cyl);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Real-time Theme Switching without losing puzzle progress
+   */
+  public setTheme(themeId: GameThemeId): void {
+    this.theme = THEMES[themeId];
+    const { world } = this.theme;
+
+    this.scene.background = new THREE.Color(world.bgHex);
+    this.scene.fog = new THREE.FogExp2(world.fogHex, 0.026);
+
+    this.keyLight.color.setHex(world.keyLightHex);
+    this.keyLight.intensity = world.keyLightIntensity;
+    this.hemiLight.color.setHex(world.hemiSkyHex);
+    this.hemiLight.groundColor.setHex(world.hemiGroundHex);
+    this.hemiLight.intensity = world.hemiIntensity;
+    this.rimLight.color.setHex(world.rimLightHex);
+    this.rimLight.intensity = world.rimLightIntensity;
+
+    // Update studio floor texture
+    if (this.floorMat.map) this.floorMat.map.dispose();
+    this.floorMat.map = createStudioFloorTexture(this.theme, this.maxAnisotropy);
+    this.floorMat.needsUpdate = true;
+
+    // Update particle material color
+    const pMat = this.particleMesh.material as THREE.MeshStandardMaterial;
+    pMat.color.setHex(world.beamSelectedHex);
+    pMat.emissive.setHex(world.beamSelectedHex);
+
+    // Rebuild corner pillars with theme-matched finials & material
+    this.buildBoardArchitecture(this.mode);
+
+    // Update tile roughness/metalness and face textures
+    this.tileNodes.forEach((node) => {
+      const cell = this.cells.find((c) => c.id === node.cellId);
+      if (!cell) return;
+      node.bodyMat.roughness = cell.given
+        ? world.tileRoughnessGiven
+        : world.tileRoughnessUser;
+      node.bodyMat.metalness = cell.given
+        ? world.tileMetalnessGiven
+        : world.tileMetalnessUser;
+    });
+
+    this.updateTilesVisualState(this.cells, this.selectedCellId);
+  }
+
+  /**
+   * Triggers a spring pulse and 3D particle burst at a specific tile
+   */
+  public pulseTile(
+    cellId: string,
+    kind: 'place' | 'hint' | 'conflict' | 'victory'
+  ): void {
+    const node = this.tileNodes.get(cellId);
+    if (!node) return;
+    node.pulseVelocity = kind === 'conflict' ? -2.2 : 2.8;
+
+    const count = kind === 'victory' ? 24 : kind === 'hint' ? 16 : 10;
+    const colorHex =
+      kind === 'conflict'
+        ? this.theme.world.beamConflictHex
+        : kind === 'hint'
+        ? this.theme.world.beamPeerHex
+        : this.theme.world.beamSelectedHex;
+
+    (this.particleMesh.material as THREE.MeshStandardMaterial).color.setHex(
+      colorHex
+    );
+    (this.particleMesh.material as THREE.MeshStandardMaterial).emissive.setHex(
+      colorHex
+    );
+
+    for (let i = 0; i < count; i++) {
+      const idx = this.particleCursor;
+      this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
+
+      const i3 = idx * 3;
+      this.particlePositions[i3] = node.baseX + (Math.random() - 0.5) * 0.3;
+      this.particlePositions[i3 + 1] =
+        node.currentY + 0.2 + Math.random() * 0.15;
+      this.particlePositions[i3 + 2] = node.baseZ + (Math.random() - 0.5) * 0.3;
+
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 1.2 + Math.random() * 2.2;
+      this.particleVelocities[i3] = Math.cos(angle) * speed;
+      this.particleVelocities[i3 + 1] = 2.0 + Math.random() * 2.6;
+      this.particleVelocities[i3 + 2] = Math.sin(angle) * speed;
+
+      this.particleAges[i] = 0;
+      this.particleAges[idx] = 0;
+      this.particleMaxAges[idx] = 0.45 + Math.random() * 0.35;
+    }
+  }
+
+  public setLayerSpread(spread: number): void {
+    this.layerSpread = THREE.MathUtils.clamp(spread, 0, 1);
+  }
+
+  public setActiveLayer(layer: number | null): void {
+    this.activeLayer = layer;
+    this.updateTilesVisualState(this.cells, this.selectedCellId);
+  }
+
+  public setTitleShowcase(isTitle: boolean): void {
+    this.isTitleShowcase = isTitle;
+    if (!isTitle) {
+      this.boardRoot.rotation.y = 0;
+      this.frameCameraForViewport(false);
+    }
+  }
+
+  /**
+   * Adaptive Portrait Framing (FR-07) & Camera Preset Transitions
+   */
+  public setCameraPreset(preset: CameraPreset, snap = false): void {
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(
+      1,
+      this.container.clientHeight || window.innerHeight
+    );
+    const aspect = width / height;
+    const isPortrait = aspect < 0.88;
+    const portraitScale = isPortrait
+      ? Math.min(1.85, Math.max(1.25, 0.68 / Math.max(0.35, aspect)))
+      : 1.0;
+
+    const baseDist =
+      (this.mode === 'cube4' ? 8.8 : 12.2) * portraitScale;
+
+    // Offset look target slightly downward on portrait mobile so the board sits centered above the bottom dock
+    const targetY =
+      this.mode === 'cube4'
+        ? isPortrait
+          ? -0.95
+          : 0.15
+        : isPortrait
+        ? -3.1
+        : -1.85;
+
+    this.desiredLookTarget.set(0, targetY, 0);
+
+    if (preset === 'iso') {
+      this.desiredCamPos.set(
+        baseDist * 0.68,
+        targetY + baseDist * 0.62,
+        baseDist * 0.76
+      );
+    } else if (preset === 'top') {
+      this.desiredCamPos.set(0, targetY + baseDist * 1.08, 0.01);
+    } else {
+      // Front elevated view
+      this.desiredCamPos.set(0, targetY + baseDist * 0.36, baseDist * 0.98);
+    }
+
+    if (snap) {
+      this.camera.position.copy(this.desiredCamPos);
+      this.controls.target.copy(this.desiredLookTarget);
+      this.controls.update();
+      this.cameraTransitionActive = false;
+    } else {
+      this.cameraTransitionActive = true;
+    }
+  }
+
+  public frameCameraForViewport(snap = false): void {
+    this.setCameraPreset('iso', snap);
+  }
+
+  /**
+   * Projects a tile's 3D world position to 2D viewport pixel coordinates (with frustum guard)
+   */
+  public getTileScreenCoords(
+    cellId: string
+  ): { x: number; y: number } | null {
+    const node = this.tileNodes.get(cellId);
+    if (!node) return null;
+    node.group.getWorldPosition(_vec3Proj);
+    _vec3Proj.project(this.camera);
+    if (_vec3Proj.z < -1 || _vec3Proj.z > 1) return null;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = ((_vec3Proj.x + 1) / 2) * rect.width + rect.left;
+    const y = (-(_vec3Proj.y - 1) / 2) * rect.height + rect.top;
+    return { x, y };
+  }
+
+  /**
+   * Smart Pointer Disambiguation (FR-05):
+   * - < 10px tap selects tile
+   * - Drag orbits camera
+   * - Long-press (360ms) or Double-tap opens Radial Number Wheel
+   */
+  private bindPointerEvents(): void {
+    const canvas = this.renderer.domElement;
+
+    const clearLongPress = () => {
+      if (this.longPressTimer !== null) {
+        window.clearTimeout(this.longPressTimer);
+        this.longPressTimer = null;
+      }
+    };
+
+    const raycastCellAt = (clientX: number, clientY: number): string | null => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      this.pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      const hits = this.raycaster.intersectObjects(this.hitProxies, false);
+      if (hits.length > 0) {
+        return (hits[0].object.userData.cellId as string) || null;
+      }
+      return null;
+    };
+
+    canvas.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (this.isTitleShowcase) return;
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.pointerDownTime = performance.now();
+      this.pointerMoved = false;
+      clearLongPress();
+
+      // Schedule 360ms long-press check for Radial Wheel
+      const downX = e.clientX;
+      const downY = e.clientY;
+      this.longPressTimer = window.setTimeout(() => {
+        this.longPressTimer = null;
+        if (!this.pointerMoved && !this.isTitleShowcase) {
+          const hitId = raycastCellAt(downX, downY);
+          if (hitId) {
+            const cell = this.cells.find((c) => c.id === hitId);
+            this.callbacks.onSelectCell(hitId);
+            if (cell && !cell.given) {
+              const coords = this.getTileScreenCoords(hitId) || {
+                x: downX,
+                y: downY,
+              };
+              this.callbacks.onOpenRadialWheel(hitId, coords.x, coords.y);
+            }
+          }
+        }
+      }, 360);
+    });
+
+    canvas.addEventListener('pointermove', (e: PointerEvent) => {
+      const dx = e.clientX - this.pointerDownPos.x;
+      const dy = e.clientY - this.pointerDownPos.y;
+      if (Math.hypot(dx, dy) >= 10) {
+        this.pointerMoved = true;
+        clearLongPress();
+      }
+    });
+
+    canvas.addEventListener('pointerup', (e: PointerEvent) => {
+      clearLongPress();
+      if (this.isTitleShowcase) return;
+
+      const dx = e.clientX - this.pointerDownPos.x;
+      const dy = e.clientY - this.pointerDownPos.y;
+      const duration = performance.now() - this.pointerDownTime;
+
+      // Short tap disambiguation (< 10px movement, < 360ms duration)
+      if (!this.pointerMoved && Math.hypot(dx, dy) < 10 && duration < 360) {
+        const hitId = raycastCellAt(e.clientX, e.clientY);
+        if (hitId) {
+          const now = performance.now();
+          const isDoubleTap =
+            this.lastTapCellId === hitId && now - this.lastTapTime < 320;
+          this.lastTapTime = now;
+          this.lastTapCellId = hitId;
+
+          this.callbacks.onSelectCell(hitId);
+
+          if (isDoubleTap) {
+            const cell = this.cells.find((c) => c.id === hitId);
+            if (cell && !cell.given) {
+              const coords = this.getTileScreenCoords(hitId) || {
+                x: e.clientX,
+                y: e.clientY,
+              };
+              this.callbacks.onOpenRadialWheel(hitId, coords.x, coords.y);
+            }
+          }
+        }
+      }
+    });
+
+    canvas.addEventListener('pointercancel', clearLongPress);
+  }
+
+  private handleResize(): void {
+    if (this.disposed) return;
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(
+      1,
+      this.container.clientHeight || window.innerHeight
+    );
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+    this.frameCameraForViewport(false);
+  }
+
+  /**
+   * Software-WebGL GPU command completion fence (Three.js Skill Section 2.3)
+   */
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private startLoop(): void {
+    const tick = () => {
+      if (this.disposed) return;
+      const rawDt = this.clock.getDelta();
+      const dt = Math.min(rawDt, 0.05);
+
+      this.updateSimulation(dt);
+      this.renderer.render(this.scene, this.camera);
+
+      if (this.isSoftwareGl) {
+        this.afterDraw(tick);
+      } else {
+        this.frameId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    this.frameId = window.requestAnimationFrame(tick);
+  }
+
+  private updateSimulation(dt: number): void {
+    // 1. Title screen centerpiece turntable spin
+    if (this.isTitleShowcase) {
+      this.boardRoot.rotation.y += dt * 0.28;
+    } else {
+      this.boardRoot.rotation.y = THREE.MathUtils.damp(
+        this.boardRoot.rotation.y,
+        0,
+        8,
+        dt
+      );
+    }
+
+    // 2. Smoothly damp Layer Spread
+    const prevSpread = this.currentSpread;
+    this.currentSpread = THREE.MathUtils.damp(
+      this.currentSpread,
+      this.layerSpread,
+      10,
+      dt
+    );
+    const spreadChanged = Math.abs(this.currentSpread - prevSpread) > 0.0005;
+
+    // 3. Smoothly damp each tile's vertical Y position, spring pulse scale, and isolation opacity
+    this.tileNodes.forEach((node) => {
+      if (spreadChanged) {
+        node.targetY = this.computeLayerY(node.layerIndex);
+      }
+      node.currentY = THREE.MathUtils.damp(
+        node.currentY,
+        node.targetY,
+        12,
+        dt
+      );
+      node.group.position.y = node.currentY;
+
+      if (Math.abs(node.pulseVelocity) > 0.001) {
+        node.currentScale += node.pulseVelocity * dt;
+        node.pulseVelocity = THREE.MathUtils.damp(
+          node.pulseVelocity,
+          0,
+          14,
+          dt
+        );
+      }
+      node.currentScale = THREE.MathUtils.damp(
+        node.currentScale,
+        node.targetScale,
+        12,
+        dt
+      );
+      node.group.scale.setScalar(node.currentScale);
+
+      node.currentOpacity = THREE.MathUtils.damp(
+        node.currentOpacity,
+        node.targetOpacity,
+        10,
+        dt
+      );
+      node.bodyMat.opacity = node.currentOpacity;
+      node.frameMat.opacity = node.currentOpacity;
+      node.capMat.opacity = node.currentOpacity;
+    });
+
+    if (spreadChanged && this.selectedCellId) {
+      const sel =
+        this.cells.find((c) => c.id === this.selectedCellId) || null;
+      this.rebuildConstraintBeams(sel);
+    }
+
+    // 4. Update Zero-GC Particle Pool
+    let particlesDirty = false;
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      if (this.particleAges[i] < this.particleMaxAges[i]) {
+        this.particleAges[i] += dt;
+        const i3 = i * 3;
+        this.particleVelocities[i3 + 1] -= 6.5 * dt; // Gravity
+        this.particlePositions[i3] += this.particleVelocities[i3] * dt;
+        this.particlePositions[i3 + 1] +=
+          this.particleVelocities[i3 + 1] * dt;
+        this.particlePositions[i3 + 2] +=
+          this.particleVelocities[i3 + 2] * dt;
+
+        const progress = Math.min(
+          1,
+          this.particleAges[i] / this.particleMaxAges[i]
+        );
+        const s = 1 - progress;
+        _vec3A.set(
+          this.particlePositions[i3],
+          this.particlePositions[i3 + 1],
+          this.particlePositions[i3 + 2]
+        );
+        _scaleVec.setScalar(Math.max(0.001, s));
+        _quat.identity();
+        _mat4.compose(_vec3A, _quat, _scaleVec);
+        this.particleMesh.setMatrixAt(i, _mat4);
+        particlesDirty = true;
+      } else if (this.particleAges[i] < 900) {
+        this.particleAges[i] = 999;
+        _mat4.makeScale(0, 0, 0);
+        this.particleMesh.setMatrixAt(i, _mat4);
+        particlesDirty = true;
+      }
+    }
+    if (particlesDirty) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // 5. Camera Preset Smooth Interpolation
+    if (this.cameraTransitionActive) {
+      const factor = 1 - Math.exp(-8 * dt);
+      this.camera.position.lerp(this.desiredCamPos, factor);
+      this.controls.target.lerp(this.desiredLookTarget, factor);
+      if (
+        this.camera.position.distanceTo(this.desiredCamPos) < 0.03 &&
+        this.controls.target.distanceTo(this.desiredLookTarget) < 0.03
+      ) {
+        this.camera.position.copy(this.desiredCamPos);
+        this.controls.target.copy(this.desiredLookTarget);
+        this.cameraTransitionActive = false;
+      }
+    }
+
+    this.controls.update();
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    window.cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+    this.resizeObserver.disconnect();
+    this.controls.dispose();
+    this.tileBodyGeo.dispose();
+    this.tileFrameGeo.dispose();
+    this.tileCapGeo.dispose();
+    this.tileFrontCapGeo.dispose();
+    this.hitProxyGeo.dispose();
+    this.pillarLatheGeo.dispose();
+    this.bumpTexture.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode) {
+      this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
+    }
+  }
+}

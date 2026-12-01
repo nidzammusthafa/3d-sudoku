@@ -81,6 +81,9 @@ export default function KuboGameApp() {
       initialPuzzleData.cells[0]?.id ||
       null
   );
+  const [highlightedDigit, setHighlightedDigit] = useState<number>(
+    () => initialPuzzleData.cells.find((c) => c.value > 0)?.value || 1
+  );
   const [notesMode, setNotesMode] = useState<boolean>(false);
   const [history, setHistory] = useState<MoveRecord[]>([]);
 
@@ -288,12 +291,20 @@ export default function KuboGameApp() {
     const manager = new SudokuSceneManager(container, {
       onSelectCell: (cellId: string) => {
         setSelectedCellId(cellId);
+        const tappedCell = stateRef.current.cells.find((c) => c.id === cellId);
+        if (tappedCell && tappedCell.value > 0) {
+          setHighlightedDigit(tappedCell.value);
+        }
         setWheelState((prev) => (prev.open ? { ...prev, open: false } : prev));
         soundEngine.playSelect();
         triggerHaptic(8);
       },
       onOpenRadialWheel: (cellId: string, screenX: number, screenY: number) => {
         setSelectedCellId(cellId);
+        const tappedCell = stateRef.current.cells.find((c) => c.id === cellId);
+        if (tappedCell && tappedCell.value > 0) {
+          setHighlightedDigit(tappedCell.value);
+        }
         setWheelState({ open: true, screenX, screenY });
         soundEngine.playSelect();
         triggerHaptic([12, 25, 12]);
@@ -347,8 +358,8 @@ export default function KuboGameApp() {
   useEffect(() => {
     const manager = sceneManagerRef.current;
     if (!manager || cells.length === 0) return;
-    manager.updateTilesVisualState(cells, selectedCellId);
-  }, [cells, selectedCellId]);
+    manager.updateTilesVisualState(cells, selectedCellId, highlightedDigit);
+  }, [cells, selectedCellId, highlightedDigit]);
 
   // Game Clock Timer (1Hz during 'playing' when Hub is closed)
   useEffect(() => {
@@ -380,6 +391,8 @@ export default function KuboGameApp() {
       const puzzle = generatePuzzle(targetMode, targetDiff, rng);
       const firstEditable =
         puzzle.cells.find((c) => !c.given)?.id || puzzle.cells[0].id;
+      const firstGivenDigit =
+        puzzle.cells.find((c) => c.value > 0)?.value || 1;
 
       setMode(targetMode);
       setDifficulty(targetDiff);
@@ -387,6 +400,7 @@ export default function KuboGameApp() {
       setDailyDateKey(options?.dateKey || 'standard');
       setCells(puzzle.cells);
       setSelectedCellId(firstEditable);
+      setHighlightedDigit(firstGivenDigit);
       setNotesMode(false);
       setHistory([]);
       setElapsedSeconds(0);
@@ -407,7 +421,12 @@ export default function KuboGameApp() {
       if (manager) {
         manager.setCameraPreset('eye', true);
         manager.resetZoom();
-        manager.loadPuzzle(targetMode, puzzle.cells, firstEditable);
+        manager.loadPuzzle(
+          targetMode,
+          puzzle.cells,
+          firstEditable,
+          firstGivenDigit
+        );
         manager.setTitleShowcase(false);
       }
       soundEngine.playSelect();
@@ -706,7 +725,7 @@ export default function KuboGameApp() {
     soundEngine.playClearOrUndo();
   }, []);
 
-  // Place Digit or Toggle Note
+  // Place Digit or Toggle Note (Also updates highlightedDigit so all matching numbers & guide lines glow)
   const handlePlaceDigit = useCallback(
     (digit: number) => {
       const {
@@ -723,7 +742,26 @@ export default function KuboGameApp() {
         conflictsTriggered: curConflicts,
       } = stateRef.current;
 
+      if (digit > 0) {
+        setHighlightedDigit(digit);
+      }
+
       if (!curSelId) return;
+
+      const selectedObj = curCells.find((c) => c.id === curSelId);
+      // If user is on a Given (fixed) cell and presses a digit 1..9, focus a cell with that digit so its row/col/box & all matching digits illuminate
+      if (selectedObj && selectedObj.given && digit > 0) {
+        const matchingCell =
+          curCells.find(
+            (c) => c.value === digit && c.y === selectedObj.y
+          ) || curCells.find((c) => c.value === digit);
+        if (matchingCell) {
+          setSelectedCellId(matchingCell.id);
+        }
+        soundEngine.playSelect();
+        triggerHaptic(10);
+        return;
+      }
 
       const res = applyCellInput(
         curCells,
@@ -733,6 +771,11 @@ export default function KuboGameApp() {
         curMode
       );
       if (!res.moveRecord) return;
+
+      const updatedSel = res.cells.find((c) => c.id === curSelId);
+      if (updatedSel && updatedSel.value > 0) {
+        setHighlightedDigit(updatedSel.value);
+      }
 
       setCells(res.cells);
       setHistory((prev) => [...prev, res.moveRecord!]);
@@ -810,6 +853,10 @@ export default function KuboGameApp() {
     setCells(restored);
     setHistory((prev) => prev.slice(0, -1));
     setSelectedCellId(lastRecord.cellId);
+    const restoredCell = restored.find((c) => c.id === lastRecord.cellId);
+    if (restoredCell && restoredCell.value > 0) {
+      setHighlightedDigit(restoredCell.value);
+    }
     soundEngine.playClearOrUndo();
     triggerHaptic(10);
   }, []);
@@ -831,6 +878,11 @@ export default function KuboGameApp() {
 
     const res = applySmartHint(curCells, curSelId, curMode);
     if (!res.hintedCellId || !res.moveRecord) return;
+
+    const hintedCell = res.cells.find((c) => c.id === res.hintedCellId);
+    if (hintedCell && hintedCell.value > 0) {
+      setHighlightedDigit(hintedCell.value);
+    }
 
     setCells(res.cells);
     setSelectedCellId(res.hintedCellId);
@@ -1099,6 +1151,10 @@ export default function KuboGameApp() {
         e.preventDefault();
         const nextId = makeCellId(nx, ny, nz);
         setSelectedCellId(nextId);
+        const nextCell = st.cells.find((c) => c.id === nextId);
+        if (nextCell && nextCell.value > 0) {
+          setHighlightedDigit(nextCell.value);
+        }
         soundEngine.playSelect();
       }
     };
@@ -1166,6 +1222,9 @@ export default function KuboGameApp() {
               preview.cells.find((c) => !c.given)?.id || preview.cells[0].id;
             setCells(preview.cells);
             setSelectedCellId(firstId);
+            setHighlightedDigit(
+              preview.cells.find((c) => c.value > 0)?.value || 1
+            );
             sceneManagerRef.current?.loadPuzzle(
               newMode,
               preview.cells,
@@ -1199,6 +1258,7 @@ export default function KuboGameApp() {
           theme={activeTheme}
           cells={cells}
           selectedCell={selectedCell}
+          highlightedDigit={highlightedDigit}
           elapsedSeconds={elapsedSeconds}
           notesMode={notesMode}
           canUndo={history.length > 0}
@@ -1213,6 +1273,10 @@ export default function KuboGameApp() {
           isDailyChallenge={isDailyChallenge}
           isAuthenticated={Boolean(firebaseUser)}
           onPlaceDigit={handlePlaceDigit}
+          onHighlightDigit={(digit) => {
+            setHighlightedDigit(digit);
+            soundEngine.playSelect();
+          }}
           onToggleNotesMode={() => {
             setNotesMode((prev) => !prev);
             soundEngine.playSelect();

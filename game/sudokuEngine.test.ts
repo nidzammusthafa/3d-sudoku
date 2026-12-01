@@ -239,3 +239,36 @@ test('9. Daily 3D Challenge seed generator and global leaderboard merger sort an
   assert.equal(merged[0].score, 9999);
 });
 
+test('10. Peer relation classifier and sub-box container indexer accurately mark horizontal/vertical lines and 9-cell/4-cell boxes', async () => {
+  const {
+    classifyPeerRelation,
+    getSubBoxIndex,
+  } = await import('./sudokuEngine');
+
+  // In Monolith 9x9: selected cell at (4, 0, 4) -> center of middle 3x3 box (Box 5)
+  const sel9 = { x: 4, y: 0, z: 4 };
+  assert.equal(getSubBoxIndex(sel9, 'classic9'), 5);
+  assert.equal(getSubBoxIndex({ x: 0, y: 0, z: 0 }, 'classic9'), 1);
+  assert.equal(getSubBoxIndex({ x: 8, y: 0, z: 8 }, 'classic9'), 9);
+
+  // Same row & same 3x3 box -> 'box_line'
+  assert.equal(classifyPeerRelation(sel9, { x: 3, y: 0, z: 4 }, 'classic9'), 'box_line');
+  // Same 3x3 box (9 cells container), different row & col -> 'box'
+  assert.equal(classifyPeerRelation(sel9, { x: 3, y: 0, z: 3 }, 'classic9'), 'box');
+  // Same horizontal row outside 3x3 box -> 'line'
+  assert.equal(classifyPeerRelation(sel9, { x: 0, y: 0, z: 4 }, 'classic9'), 'line');
+  // Same vertical column outside 3x3 box -> 'line'
+  assert.equal(classifyPeerRelation(sel9, { x: 4, y: 0, z: 8 }, 'classic9'), 'line');
+  // Unrelated cell -> 'none'
+  assert.equal(classifyPeerRelation(sel9, { x: 0, y: 0, z: 0 }, 'classic9'), 'none');
+
+  // In Cube 4x4x4: selected cell at (1, 0, 1) -> Box 1 on Layer 1
+  const sel4 = { x: 1, y: 0, z: 1 };
+  assert.equal(getSubBoxIndex(sel4, 'cube4'), 1);
+  assert.equal(getSubBoxIndex({ x: 3, y: 0, z: 3 }, 'cube4'), 4);
+  assert.equal(classifyPeerRelation(sel4, { x: 0, y: 0, z: 0 }, 'cube4'), 'box');
+  assert.equal(classifyPeerRelation(sel4, { x: 3, y: 0, z: 1 }, 'cube4'), 'line');
+  assert.equal(classifyPeerRelation(sel4, { x: 1, y: 2, z: 1 }, 'cube4'), 'pillar');
+});
+
+

@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { getSubBoxIndex } from '../game/sudokuEngine';
 import { ThemeConfig } from '../game/themes';
 import {
   CameraPreset,
@@ -16,6 +17,7 @@ interface HudOverlayProps {
   theme: ThemeConfig;
   cells: CellData[];
   selectedCell: CellData | null;
+  highlightedDigit: number;
   elapsedSeconds: number;
   notesMode: boolean;
   canUndo: boolean;
@@ -30,6 +32,7 @@ interface HudOverlayProps {
   isDailyChallenge?: boolean;
   isAuthenticated?: boolean;
   onPlaceDigit: (digit: number) => void;
+  onHighlightDigit?: (digit: number) => void;
   onToggleNotesMode: () => void;
   onUndo: () => void;
   onSmartHint: () => void;
@@ -67,6 +70,7 @@ export default function HudOverlay({
   theme,
   cells,
   selectedCell,
+  highlightedDigit,
   elapsedSeconds,
   notesMode,
   canUndo,
@@ -81,6 +85,7 @@ export default function HudOverlay({
   isDailyChallenge = false,
   isAuthenticated = false,
   onPlaceDigit,
+  onHighlightDigit,
   onToggleNotesMode,
   onUndo,
   onSmartHint,
@@ -105,6 +110,11 @@ export default function HudOverlay({
   const conflictCount = cells.filter((c) => c.conflict).length;
   const digits = Array.from({ length: maxDigit }, (_, i) => i + 1);
   const presetLabel = getCameraPresetLabel(cameraPreset);
+  const activeDigit =
+    selectedCell && selectedCell.value > 0
+      ? selectedCell.value
+      : highlightedDigit;
+  const subBoxIndex = selectedCell ? getSubBoxIndex(selectedCell, mode) : null;
 
   return (
     <div
@@ -502,25 +512,67 @@ export default function HudOverlay({
         data-testid="hud-bottom-dock"
         className="w-full max-w-2xl mx-auto flex flex-col items-center px-1"
       >
-        {/* Slim Utility Strip: Selected Cell Info + Straight Fit Reset + Zoom + Collapse Toggle */}
+        {/* Slim Utility Strip: Selected Cell + Sub-Box Info + Active Glowing Digit Badge + Straight Fit Reset + Zoom + Collapse Toggle */}
         <div className="pointer-events-auto w-full flex items-center justify-between gap-1 mb-1">
-          <div className="flex items-center gap-1">
+          <div
+            className="flex items-center gap-1 overflow-x-auto"
+            style={{ scrollbarWidth: 'none' }}
+          >
             {selectedCell && (
               <div
-                className="min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums shadow flex items-center whitespace-nowrap"
+                data-testid="hud-cell-inspector"
+                className="min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-mono tabular-nums shadow flex items-center gap-1 whitespace-nowrap"
                 style={{
                   backgroundColor: theme.ui.panelBg,
                   color: theme.ui.textSecondary,
                   border: `1px solid ${theme.ui.panelBorder}`,
                 }}
               >
-                {mode === 'cube4'
-                  ? `L${selectedCell.y + 1}·R${selectedCell.z + 1}·C${
-                      selectedCell.x + 1
-                    }`
-                  : `R${selectedCell.z + 1}·C${selectedCell.x + 1}`}
-                {selectedCell.given ? ' · Tetap' : ''}
+                <span
+                  className="font-bold"
+                  style={{ color: theme.ui.textPrimary }}
+                >
+                  {mode === 'cube4'
+                    ? `L${selectedCell.y + 1}·R${selectedCell.z + 1}·C${
+                        selectedCell.x + 1
+                      }`
+                    : `R${selectedCell.z + 1}·C${selectedCell.x + 1}`}
+                </span>
+                {subBoxIndex !== null && (
+                  <span
+                    className="px-1 py-0.2 rounded text-[9px] sm:text-[10px] font-semibold"
+                    style={{
+                      backgroundColor: theme.ui.accentSoftBg,
+                      color: theme.ui.textPrimary,
+                    }}
+                  >
+                    Kotak {subBoxIndex}
+                  </span>
+                )}
               </div>
+            )}
+
+            {activeDigit > 0 && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-glowing-digit-badge"
+                title="Angka yang sedang menyala di papan untuk membantu mengingat (Klik untuk ganti/matikan sorotan)"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  const nextD = activeDigit >= maxDigit ? 0 : activeDigit + 1;
+                  onHighlightDigit?.(nextD);
+                }}
+                className="min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold shadow flex items-center gap-0.5 active:scale-95 whitespace-nowrap"
+                style={{
+                  backgroundColor: theme.ui.buttonActiveBg,
+                  color: theme.ui.buttonActiveText,
+                  border: `1.5px solid ${theme.ui.accentBorder}`,
+                  boxShadow: `0 0 10px ${theme.ui.accentSoftBg}`,
+                }}
+              >
+                <span>✦ Angka {activeDigit}</span>
+              </button>
             )}
 
             <button
@@ -532,7 +584,7 @@ export default function HudOverlay({
                 onAlignStraightDefault();
               }}
               aria-label="Reset Board to Straight Eye-Level Position"
-              className="min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold shadow flex items-center gap-1 active:scale-95 whitespace-nowrap"
+              className="min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold shadow flex items-center gap-0.5 active:scale-95 whitespace-nowrap"
               style={{
                 backgroundColor:
                   cameraPreset === 'eye' && zoomPercent === 100
@@ -552,7 +604,7 @@ export default function HudOverlay({
 
           {/* Mobile Thumb-Friendly Zoom Controls */}
           <div
-            className="md:hidden flex items-center gap-0.5 p-0.5 rounded-lg shadow"
+            className="md:hidden flex items-center gap-0.5 p-0.5 rounded-lg shadow shrink-0"
             style={{
               backgroundColor: theme.ui.panelBg,
               border: `1px solid ${theme.ui.panelBorder}`,
@@ -568,7 +620,7 @@ export default function HudOverlay({
                 onZoomOut();
               }}
               aria-label="Zoom Out"
-              className="min-h-[28px] min-w-[28px] rounded-md text-xs font-mono font-bold flex items-center justify-center active:scale-95"
+              className="min-h-[28px] min-w-[26px] rounded-md text-xs font-mono font-bold flex items-center justify-center active:scale-95"
               style={{
                 backgroundColor: theme.ui.buttonBg,
                 color: theme.ui.buttonText,
@@ -584,7 +636,7 @@ export default function HudOverlay({
                 onResetZoom();
               }}
               aria-label="Reset Zoom"
-              className="min-h-[28px] px-1.5 rounded-md text-[10px] font-mono font-semibold tabular-nums flex items-center justify-center active:scale-95"
+              className="min-h-[28px] px-1 rounded-md text-[10px] font-mono font-semibold tabular-nums flex items-center justify-center active:scale-95"
               style={{
                 backgroundColor:
                   zoomPercent !== 100 ? theme.ui.accentSoftBg : 'transparent',
@@ -601,7 +653,7 @@ export default function HudOverlay({
                 onZoomIn();
               }}
               aria-label="Zoom In"
-              className="min-h-[28px] min-w-[28px] rounded-md text-xs font-mono font-bold flex items-center justify-center active:scale-95"
+              className="min-h-[28px] min-w-[26px] rounded-md text-xs font-mono font-bold flex items-center justify-center active:scale-95"
               style={{
                 backgroundColor: theme.ui.buttonBg,
                 color: theme.ui.buttonText,
@@ -622,7 +674,7 @@ export default function HudOverlay({
             aria-label={
               dockCollapsed ? 'Show Controls Dock' : 'Hide Controls Dock'
             }
-            className="min-h-[30px] px-2.5 py-0.5 rounded-lg text-[11px] font-semibold shadow flex items-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
+            className="shrink-0 min-h-[30px] px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-semibold shadow flex items-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
             style={{
               backgroundColor: theme.ui.panelBg,
               color: theme.ui.textSecondary,
@@ -908,6 +960,7 @@ export default function HudOverlay({
                   selectedCell &&
                   notesMode &&
                   selectedCell.notes.includes(digit);
+                const isMemoryGlow = activeDigit === digit;
                 const isActive = Boolean(isSelectedVal || isNoteVal);
 
                 return (
@@ -920,20 +973,44 @@ export default function HudOverlay({
                       onPlaceDigit(digit);
                     }}
                     aria-label={`Place Digit ${digit} (${remaining} remaining)`}
-                    className="min-h-[42px] sm:min-h-[48px] rounded-xl font-mono flex flex-col items-center justify-center transition-transform active:scale-95 shadow-sm"
+                    className="relative min-h-[42px] sm:min-h-[48px] rounded-xl font-mono flex flex-col items-center justify-center transition-all active:scale-95 shadow-sm"
                     style={{
                       backgroundColor: isActive
                         ? theme.ui.buttonActiveBg
+                        : isMemoryGlow
+                        ? theme.ui.accentSoftBg
                         : theme.ui.buttonBg,
                       color: isActive
                         ? theme.ui.buttonActiveText
+                        : isMemoryGlow
+                        ? theme.ui.textPrimary
                         : theme.ui.buttonText,
                       border: `1.5px solid ${
-                        isActive ? theme.ui.accentBorder : theme.ui.panelBorder
+                        isActive || isMemoryGlow
+                          ? theme.ui.accentBorder
+                          : theme.ui.panelBorder
                       }`,
-                      opacity: remaining === 0 && !isActive ? 0.55 : 1,
+                      boxShadow:
+                        isActive || isMemoryGlow
+                          ? `0 0 14px ${theme.ui.accentSoftBg}`
+                          : undefined,
+                      opacity:
+                        remaining === 0 && !isActive && !isMemoryGlow
+                          ? 0.55
+                          : 1,
                     }}
                   >
+                    {isMemoryGlow && (
+                      <span
+                        className="absolute top-1 right-1.5 w-1.5 h-1.5 rounded-full"
+                        style={{
+                          backgroundColor: isActive
+                            ? theme.ui.buttonActiveText
+                            : theme.ui.accentBg,
+                        }}
+                        aria-hidden="true"
+                      />
+                    )}
                     <span className="text-base sm:text-lg font-extrabold leading-none tabular-nums">
                       {digit}
                     </span>

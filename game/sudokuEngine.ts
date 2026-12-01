@@ -28,39 +28,72 @@ export function createSeededRng(seed = 2026): () => number {
   };
 }
 
+export type PeerRelation = 'none' | 'line' | 'box' | 'box_line' | 'pillar';
+
+/**
+ * Classifies the exact spatial relationship between the selected cell and a target cell:
+ * - 'box_line': shares BOTH the sub-box container (9-cell box in 9x9 / 4-cell box in 4x4x4) AND horizontal/vertical line
+ * - 'box': shares the same sub-box container (kotak sewadah)
+ * - 'line': shares the same horizontal row (Z) or vertical column (X) on the active layer
+ * - 'pillar': shares the same 3D vertical pillar (Y) across layers in Cube 4x4x4
+ * - 'none': unrelated or identical coordinate
+ */
+export function classifyPeerRelation(
+  selected: CellCoord,
+  target: CellCoord,
+  mode: GameMode
+): PeerRelation {
+  if (
+    selected.x === target.x &&
+    selected.y === target.y &&
+    selected.z === target.z
+  ) {
+    return 'none';
+  }
+
+  const boxSize = mode === 'cube4' ? 2 : 3;
+
+  if (selected.y === target.y) {
+    const inLine = selected.x === target.x || selected.z === target.z;
+    const inBox =
+      Math.floor(selected.x / boxSize) === Math.floor(target.x / boxSize) &&
+      Math.floor(selected.z / boxSize) === Math.floor(target.z / boxSize);
+
+    if (inBox && inLine) return 'box_line';
+    if (inBox) return 'box';
+    if (inLine) return 'line';
+    return 'none';
+  }
+
+  if (
+    mode === 'cube4' &&
+    selected.x === target.x &&
+    selected.z === target.z
+  ) {
+    return 'pillar';
+  }
+
+  return 'none';
+}
+
+/**
+ * Returns 1-based sub-box container index (1..9 for Monolith 9x9, 1..4 for Cube 4x4x4 layer)
+ */
+export function getSubBoxIndex(coord: CellCoord, mode: GameMode): number {
+  const boxSize = mode === 'cube4' ? 2 : 3;
+  const boxesPerRow = mode === 'cube4' ? 2 : 3;
+  return (
+    Math.floor(coord.z / boxSize) * boxesPerRow +
+    Math.floor(coord.x / boxSize) +
+    1
+  );
+}
+
 /**
  * Returns whether two coordinates are peers (share a constraint unit)
  */
 export function arePeers(a: CellCoord, b: CellCoord, mode: GameMode): boolean {
-  if (a.x === b.x && a.y === b.y && a.z === b.z) return false;
-
-  if (mode === 'cube4') {
-    // Same horizontal layer (y)
-    if (a.y === b.y) {
-      // Same row (z) or same column (x)
-      if (a.z === b.z || a.x === b.x) return true;
-      // Same 2x2 box in layer
-      const boxAX = Math.floor(a.x / 2);
-      const boxAZ = Math.floor(a.z / 2);
-      const boxBX = Math.floor(b.x / 2);
-      const boxBZ = Math.floor(b.z / 2);
-      if (boxAX === boxBX && boxAZ === boxBZ) return true;
-    }
-    // Same vertical 3D pillar (same x and z across layers y=0..3)
-    if (a.x === b.x && a.z === b.z && a.y !== b.y) {
-      return true;
-    }
-    return false;
-  } else {
-    // Classic 9x9 on layer y = 0
-    if (a.y !== b.y) return false;
-    if (a.z === b.z || a.x === b.x) return true;
-    const boxAX = Math.floor(a.x / 3);
-    const boxAZ = Math.floor(a.z / 3);
-    const boxBX = Math.floor(b.x / 3);
-    const boxBZ = Math.floor(b.z / 3);
-    return boxAX === boxBX && boxAZ === boxBZ;
-  }
+  return classifyPeerRelation(a, b, mode) !== 'none';
 }
 
 /**

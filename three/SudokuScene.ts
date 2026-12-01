@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { arePeers } from '../game/sudokuEngine';
+import { arePeers, classifyPeerRelation } from '../game/sudokuEngine';
 import { THEMES, ThemeConfig } from '../game/themes';
 import {
   CameraPreset,
@@ -41,6 +41,8 @@ interface TileVisualNode {
   layerIndex: number;
   currentY: number;
   targetY: number;
+  yOffset: number;
+  isSameDigit: boolean;
   currentScale: number;
   targetScale: number;
   pulseVelocity: number;
@@ -98,6 +100,9 @@ export class SudokuSceneManager {
   private theme: ThemeConfig = THEMES.normal;
   private cells: CellData[] = [];
   private selectedCellId: string | null = null;
+  private highlightedDigit = 0;
+  private glowPhase = 0;
+  private sameDigitHaloMeshes: THREE.Mesh[] = [];
   private activeLayer: number | null = null; // null = All, 0..3 = isolated layer
   private layerSpread = 0.42; // 0..1
   private currentSpread = 0.42;
@@ -439,7 +444,8 @@ export class SudokuSceneManager {
   public loadPuzzle(
     mode: GameMode,
     cells: CellData[],
-    selectedCellId: string | null
+    selectedCellId: string | null,
+    highlightedDigit?: number
   ): void {
     this.mode = mode;
     this.cells = cells;
@@ -459,7 +465,6 @@ export class SudokuSceneManager {
     this.architectureGroup.clear();
     this.beamsGroup.clear();
 
-    const maxDigit = mode === 'cube4' ? 4 : 9;
     const spacing = mode === 'cube4' ? 1.12 : 0.94;
     const boxGap = mode === 'cube4' ? 0.22 : 0.2;
 
@@ -522,22 +527,9 @@ export class SudokuSceneManager {
       const frameMesh = new THREE.Mesh(this.tileFrameGeo, frameMat);
       group.add(frameMesh);
 
-      // Part 3: Top High-Contrast Ceramic Face Plate (toneMapped: false & glare-free for crisp reading)
-      const faceTex = getTileFaceTexture(
-        {
-          value: cell.value,
-          given: cell.given,
-          notes: cell.notes,
-          conflict: cell.conflict,
-          selected: cell.id === selectedCellId,
-          maxDigit,
-          theme: this.theme,
-        },
-        this.maxAnisotropy
-      );
+      // Part 3: Top High-Contrast Ceramic Face Plate (populated by updateTilesVisualState below)
       const capMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
-        map: faceTex,
         toneMapped: false,
         polygonOffset: true,
         polygonOffsetFactor: -1,
@@ -586,6 +578,8 @@ export class SudokuSceneManager {
         layerIndex: cell.y,
         currentY: targetY,
         targetY,
+        yOffset: 0,
+        isSameDigit: false,
         currentScale: 1,
         targetScale: 1,
         pulseVelocity: 0,
@@ -594,7 +588,7 @@ export class SudokuSceneManager {
       });
     }
 
-    this.updateTilesVisualState(cells, selectedCellId);
+    this.updateTilesVisualState(cells, selectedCellId, highlightedDigit);
     this.frameCameraForViewport(true);
   }
 
@@ -720,11 +714,12 @@ export class SudokuSceneManager {
   }
 
   /**
-   * Synchronizes tile textures, colors, constraint beams, and layer isolation with game state
+   * Synchronizes tile textures, colors, constraint beams, sub-box container, and same-digit glow with game state
    */
   public updateTilesVisualState(
     cells: CellData[],
-    selectedCellId: string | null
+    selectedCellId: string | null,
+    highlightedDigit?: number
   ): void {
     this.cells = cells;
     this.selectedCellId = selectedCellId;
@@ -734,20 +729,34 @@ export class SudokuSceneManager {
       ? cells.find((c) => c.id === selectedCellId) || null
       : null;
 
+    if (typeof highlightedDigit === 'number') {
+      this.highlightedDigit = highlightedDigit;
+    } else if (selectedCell && selectedCell.value > 0) {
+      this.highlightedDigit = selectedCell.value;
+    }
+
+    const activeDigit =
+      selectedCell && selectedCell.value > 0
+        ? selectedCell.value
+        : this.highlightedDigit;
+
     for (const cell of cells) {
       const node = this.tileNodes.get(cell.id);
       if (!node) continue;
 
       const isSelected = cell.id === selectedCellId;
-      const isPeer = selectedCell
-        ? arePeers(selectedCell, cell, this.mode)
-        : false;
+      const peerRelation = selectedCell
+        ? classifyPeerRelation(selectedCell, cell, this.mode)
+        : 'none';
+      const isPeer = peerRelation !== 'none';
       const isSameDigit =
-        Boolean(selectedCell && selectedCell.value > 0) &&
-        cell.value === selectedCell!.value &&
-        !isSelected;
+        activeDigit > 0 && cell.value === activeDigit && !isSelected;
 
-      // Update 2D Face Texture
+      node.isSameDigit = isSameDigit;
+      node.yOffset = isSelected ? 0.065 : isSameDigit ? 0.055 : 0;
+      node.targetY = this.computeLayerY(cell.y) + node.yOffset;
+
+      // Update 2D Face Texture with Same-Digit Glow, Row/Col/Box Peer Illumination & Note Highlight
       const tex = getTileFaceTexture(
         {
           value: cell.value,
@@ -755,6 +764,9 @@ export class SudokuSceneManager {
           notes: cell.notes,
           conflict: cell.conflict,
           selected: isSelected,
+          sameDigit: isSameDigit,
+          peerRelation,
+          highlightedNote: activeDigit,
           maxDigit,
           theme: this.theme,
         },
@@ -778,17 +790,22 @@ export class SudokuSceneManager {
       if (cell.conflict) {
         bodyHex = this.theme.world.tileConflictBodyHex;
         emissiveHex = this.theme.world.beamConflictHex;
-        emissiveIntensity = 0.35;
+        emissiveIntensity = 0.42;
       } else if (isSelected) {
         bodyHex = this.theme.world.tileSelectedBodyHex;
         emissiveHex = this.theme.world.beamSelectedHex;
-        emissiveIntensity = 0.32;
+        emissiveIntensity = 0.38;
       } else if (isSameDigit) {
         bodyHex = this.theme.world.tileSameDigitBodyHex;
         emissiveHex = this.theme.world.beamPeerHex;
-        emissiveIntensity = 0.22;
+        emissiveIntensity = 0.45;
       } else if (isPeer) {
         bodyHex = this.theme.world.tilePeerBodyHex;
+        emissiveHex =
+          peerRelation === 'box' || peerRelation === 'box_line'
+            ? this.theme.world.beamSelectedHex
+            : this.theme.world.beamPeerHex;
+        emissiveIntensity = 0.14;
       }
 
       node.bodyMat.color.setHex(bodyHex);
@@ -796,10 +813,16 @@ export class SudokuSceneManager {
       node.bodyMat.emissiveIntensity = emissiveIntensity;
 
       node.frameMat.color.setHex(
-        isSelected
-          ? this.theme.world.beamSelectedHex
-          : cell.conflict
+        cell.conflict
           ? this.theme.world.beamConflictHex
+          : isSelected
+          ? this.theme.world.beamSelectedHex
+          : isSameDigit
+          ? this.theme.world.beamPeerHex
+          : peerRelation === 'box' || peerRelation === 'box_line'
+          ? this.theme.world.beamSelectedHex
+          : isPeer
+          ? this.theme.world.beamPeerHex
           : this.theme.world.tileBevelHex
       );
 
@@ -810,7 +833,13 @@ export class SudokuSceneManager {
         cell.y !== this.activeLayer;
 
       node.targetOpacity = isIsolatedOut ? 0.14 : 1.0;
-      node.targetScale = isSelected ? 1.08 : isIsolatedOut ? 0.86 : 1.0;
+      node.targetScale = isSelected
+        ? 1.08
+        : isSameDigit
+        ? 1.055
+        : isIsolatedOut
+        ? 0.86
+        : 1.0;
       node.hitProxyMesh.layers.set(isIsolatedOut ? 2 : 1);
     }
 
@@ -818,7 +847,8 @@ export class SudokuSceneManager {
   }
 
   /**
-   * Builds 3D volumetric constraint beams (Row X, Col Z, Pillar Y) and red conflict beams
+   * Builds 3D Horizontal & Vertical Light Guide Rails, Sub-Box Container Frame ("Kotak yang Sewadah"),
+   * Same-Digit 3D Luminous Halo Beacons, and Red Conflict Beams
    */
   private rebuildConstraintBeams(selectedCell: CellData | null): void {
     this.beamsGroup.children.forEach((child) => {
@@ -827,48 +857,166 @@ export class SudokuSceneManager {
       (mesh.material as THREE.Material).dispose();
     });
     this.beamsGroup.clear();
+    this.sameDigitHaloMeshes = [];
+
+    const activeDigit =
+      selectedCell && selectedCell.value > 0
+        ? selectedCell.value
+        : this.highlightedDigit;
 
     if (selectedCell) {
       const selNode = this.tileNodes.get(selectedCell.id);
       if (selNode) {
+        const layerBaseY = this.computeLayerY(selectedCell.y);
+
         this.selectionHalo.visible = true;
         this.selectionHalo.position.set(
           selNode.baseX,
-          selNode.targetY - 0.16,
+          selNode.targetY - 0.15,
           selNode.baseZ
         );
         (this.selectionHalo.material as THREE.MeshBasicMaterial).color.setHex(
           this.theme.world.beamSelectedHex
         );
 
-        const beamMat = new THREE.MeshBasicMaterial({
+        const span = this.mode === 'cube4' ? 4.55 : 8.75;
+
+        // 1. Horizontal Row & Vertical Column Translucent Light Runway Ribbons (Under-tile glow)
+        const runwayMat = new THREE.MeshBasicMaterial({
           color: this.theme.world.beamPeerHex,
           transparent: true,
-          opacity: 0.34,
+          opacity: 0.18,
           depthWrite: false,
         });
 
-        const span = this.mode === 'cube4' ? 4.4 : 8.6;
-
-        // X-axis Row Beam
-        const rowBeam = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.032, 0.032, span, 8),
-          beamMat
+        const rowRunway = new THREE.Mesh(
+          new THREE.BoxGeometry(span, 0.018, 0.78),
+          runwayMat
         );
-        rowBeam.rotation.z = Math.PI / 2;
-        rowBeam.position.set(0, selNode.targetY, selNode.baseZ);
-        this.beamsGroup.add(rowBeam);
+        rowRunway.position.set(0, layerBaseY - 0.13, selNode.baseZ);
+        this.beamsGroup.add(rowRunway);
 
-        // Z-axis Column Beam
-        const colBeam = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.032, 0.032, span, 8),
-          beamMat.clone()
+        const colRunway = new THREE.Mesh(
+          new THREE.BoxGeometry(0.78, 0.018, span),
+          runwayMat.clone()
         );
-        colBeam.rotation.x = Math.PI / 2;
-        colBeam.position.set(selNode.baseX, selNode.targetY, 0);
-        this.beamsGroup.add(colBeam);
+        colRunway.position.set(selNode.baseX, layerBaseY - 0.13, 0);
+        this.beamsGroup.add(colRunway);
 
-        // Y-axis 3D Vertical Pillar Beam (Cube 4x4x4)
+        // 2. Top-Surface Precision Horizontal & Vertical Laser Guide Rails
+        const laserRailMat = new THREE.MeshBasicMaterial({
+          color: this.theme.world.beamPeerHex,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+        });
+
+        const railTopY = layerBaseY + 0.148;
+        const railOffset = 0.375;
+
+        for (const sign of [-1, 1]) {
+          // Horizontal (Row Z) twin top edge guide rails
+          const hRail = new THREE.Mesh(
+            new THREE.BoxGeometry(span, 0.022, 0.032),
+            laserRailMat.clone()
+          );
+          hRail.position.set(0, railTopY, selNode.baseZ + sign * railOffset);
+          this.beamsGroup.add(hRail);
+
+          // Vertical (Column X) twin top edge guide rails
+          const vRail = new THREE.Mesh(
+            new THREE.BoxGeometry(0.032, 0.022, span),
+            laserRailMat.clone()
+          );
+          vRail.position.set(selNode.baseX + sign * railOffset, railTopY, 0);
+          this.beamsGroup.add(vRail);
+        }
+
+        // 3. Sub-Box Container Enclosure ("Kotak yang Sewadah" — 9 cells in 9x9, 4 cells in 4x4x4)
+        const boxSize = this.mode === 'cube4' ? 2 : 3;
+        const targetBoxX = Math.floor(selectedCell.x / boxSize);
+        const targetBoxZ = Math.floor(selectedCell.z / boxSize);
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+
+        for (const c of this.cells) {
+          if (
+            c.y === selectedCell.y &&
+            Math.floor(c.x / boxSize) === targetBoxX &&
+            Math.floor(c.z / boxSize) === targetBoxZ
+          ) {
+            const n = this.tileNodes.get(c.id);
+            if (n) {
+              minX = Math.min(minX, n.baseX);
+              maxX = Math.max(maxX, n.baseX);
+              minZ = Math.min(minZ, n.baseZ);
+              maxZ = Math.max(maxZ, n.baseZ);
+            }
+          }
+        }
+
+        if (minX <= maxX && minZ <= maxZ) {
+          const boxCX = (minX + maxX) / 2;
+          const boxCZ = (minZ + maxZ) / 2;
+          const boxW = maxX - minX + 0.86;
+          const boxD = maxZ - minZ + 0.86;
+          const boxTopY = layerBaseY + 0.155;
+          const barThick = 0.052;
+
+          // Sub-Box soft glowing base tray
+          const boxTrayMat = new THREE.MeshBasicMaterial({
+            color: this.theme.world.beamSelectedHex,
+            transparent: true,
+            opacity: 0.2,
+            depthWrite: false,
+          });
+          const boxTray = new THREE.Mesh(
+            new THREE.BoxGeometry(boxW, 0.02, boxD),
+            boxTrayMat
+          );
+          boxTray.position.set(boxCX, layerBaseY - 0.12, boxCZ);
+          this.beamsGroup.add(boxTray);
+
+          // Sub-Box raised 3D luminous perimeter frame (North, South, West, East bars)
+          const boxFrameMat = new THREE.MeshBasicMaterial({
+            color: this.theme.world.beamSelectedHex,
+            transparent: true,
+            opacity: 0.88,
+            depthWrite: false,
+          });
+
+          const northBar = new THREE.Mesh(
+            new THREE.BoxGeometry(boxW + barThick, 0.032, barThick),
+            boxFrameMat
+          );
+          northBar.position.set(boxCX, boxTopY, boxCZ - boxD / 2);
+          this.beamsGroup.add(northBar);
+
+          const southBar = new THREE.Mesh(
+            new THREE.BoxGeometry(boxW + barThick, 0.032, barThick),
+            boxFrameMat.clone()
+          );
+          southBar.position.set(boxCX, boxTopY, boxCZ + boxD / 2);
+          this.beamsGroup.add(southBar);
+
+          const westBar = new THREE.Mesh(
+            new THREE.BoxGeometry(barThick, 0.032, boxD + barThick),
+            boxFrameMat.clone()
+          );
+          westBar.position.set(boxCX - boxW / 2, boxTopY, boxCZ);
+          this.beamsGroup.add(westBar);
+
+          const eastBar = new THREE.Mesh(
+            new THREE.BoxGeometry(barThick, 0.032, boxD + barThick),
+            boxFrameMat.clone()
+          );
+          eastBar.position.set(boxCX + boxW / 2, boxTopY, boxCZ);
+          this.beamsGroup.add(eastBar);
+        }
+
+        // 4. Y-axis 3D Vertical Pillar Beam (Cube 4x4x4)
         if (this.mode === 'cube4') {
           const yA = this.computeLayerY(0);
           const yB = this.computeLayerY(3);
@@ -876,11 +1024,11 @@ export class SudokuSceneManager {
           const pillarBeamMat = new THREE.MeshBasicMaterial({
             color: this.theme.world.beamSelectedHex,
             transparent: true,
-            opacity: 0.48,
+            opacity: 0.52,
             depthWrite: false,
           });
           const pillarBeam = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.045, 0.045, h, 10),
+            new THREE.CylinderGeometry(0.048, 0.048, h, 10),
             pillarBeamMat
           );
           pillarBeam.position.set(
@@ -895,7 +1043,39 @@ export class SudokuSceneManager {
       this.selectionHalo.visible = false;
     }
 
-    // Conflict warning beams connecting violating cells
+    // 5. Same-Digit 3D Luminous Halo Beacons around every tile with matching number
+    if (activeDigit > 0) {
+      for (const cell of this.cells) {
+        if (cell.value === activeDigit && !cell.conflict) {
+          const node = this.tileNodes.get(cell.id);
+          if (!node) continue;
+          const isSel = cell.id === this.selectedCellId;
+          const ringMat = new THREE.MeshBasicMaterial({
+            color: isSel
+              ? this.theme.world.beamSelectedHex
+              : this.theme.world.beamPeerHex,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.92,
+            depthWrite: false,
+          });
+          const ringMesh = new THREE.Mesh(
+            new THREE.RingGeometry(0.38, 0.45, 32),
+            ringMat
+          );
+          ringMesh.rotation.x = -Math.PI / 2;
+          ringMesh.position.set(
+            node.baseX,
+            node.targetY + 0.162,
+            node.baseZ
+          );
+          this.beamsGroup.add(ringMesh);
+          this.sameDigitHaloMeshes.push(ringMesh);
+        }
+      }
+    }
+
+    // 6. Conflict warning beams connecting violating cells
     const conflictCells = this.cells.filter((c) => c.conflict && c.value > 0);
     for (let i = 0; i < conflictCells.length; i++) {
       for (let j = i + 1; j < conflictCells.length; j++) {
@@ -1438,10 +1618,13 @@ export class SudokuSceneManager {
     );
     const spreadChanged = Math.abs(this.currentSpread - prevSpread) > 0.0005;
 
-    // 3. Smoothly damp each tile's vertical Y position, spring pulse scale, and isolation opacity
+    // 3. Smoothly damp each tile's vertical Y position, spring pulse scale, isolation opacity, and Same-Digit breathing glow
+    this.glowPhase += dt * 4.2;
+    const breathWave = 0.5 + 0.5 * Math.sin(this.glowPhase);
+
     this.tileNodes.forEach((node) => {
       if (spreadChanged) {
-        node.targetY = this.computeLayerY(node.layerIndex);
+        node.targetY = this.computeLayerY(node.layerIndex) + node.yOffset;
       }
       node.currentY = THREE.MathUtils.damp(
         node.currentY,
@@ -1450,6 +1633,10 @@ export class SudokuSceneManager {
         dt
       );
       node.group.position.y = node.currentY;
+
+      if (node.isSameDigit) {
+        node.bodyMat.emissiveIntensity = 0.32 + breathWave * 0.34;
+      }
 
       if (Math.abs(node.pulseVelocity) > 0.001) {
         node.currentScale += node.pulseVelocity * dt;
@@ -1478,6 +1665,15 @@ export class SudokuSceneManager {
       node.frameMat.opacity = node.currentOpacity;
       node.capMat.opacity = node.currentOpacity;
     });
+
+    // Pulse Same-Digit 3D Halo Beacons in unison
+    for (let i = 0; i < this.sameDigitHaloMeshes.length; i++) {
+      const ring = this.sameDigitHaloMeshes[i];
+      const mat = ring.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.62 + breathWave * 0.36;
+      const ringScale = 0.96 + breathWave * 0.08;
+      ring.scale.set(ringScale, ringScale, 1);
+    }
 
     if (spreadChanged && this.selectedCellId) {
       const sel =

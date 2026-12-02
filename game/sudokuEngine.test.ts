@@ -271,4 +271,99 @@ test('10. Peer relation classifier and sub-box container indexer accurately mark
   assert.equal(classifyPeerRelation(sel4, { x: 1, y: 2, z: 1 }, 'cube4'), 'pillar');
 });
 
+test('11. All 6 GDD difficulties enforce 180-degree rotational symmetry, >=17 clues, and <200ms generation time on Monolith 9x9', async () => {
+  const {
+    GDD_DIFFICULTIES,
+    getDifficultySpec,
+    verifyRotationalSymmetry180,
+    createSeededRng,
+  } = await import('./sudokuEngine');
+
+  assert.equal(GDD_DIFFICULTIES.length, 6);
+  for (const diff of GDD_DIFFICULTIES) {
+    const spec = getDifficultySpec(diff);
+    const p = generatePuzzle('classic9', diff, createSeededRng(4242));
+    const givenCount = p.cells.filter((c) => c.given).length;
+    assert.ok(givenCount >= 17, `Difficulty ${diff} must have at least 17 clues`);
+    assert.equal(
+      verifyRotationalSymmetry180(p.cells),
+      true,
+      `Difficulty ${diff} must satisfy 180-degree rotational symmetry`
+    );
+    assert.ok(
+      (p.generationMs || 0) < 200,
+      `Generation time (${p.generationMs}ms) must be under 200ms KPI target`
+    );
+    assert.ok(spec.scoreMultiplier >= 1.0 && spec.scoreMultiplier <= 4.0);
+  }
+});
+
+test('12. Smart Hint returns a human logical deduction technique explanation and per-cell combo scoring scales up to 2.0x', async () => {
+  const { calculateCellPlacementPoints } = await import('./sudokuEngine');
+
+  const puzzle = generatePuzzle('classic9', 'beginner');
+  const emptyCell = puzzle.cells.find((c) => !c.given && c.value === 0)!;
+  const hintRes = applySmartHint(puzzle.cells, emptyCell.id, 'classic9');
+  assert.ok(hintRes.explanation, 'Smart hint must include logical explanation');
+  assert.equal(hintRes.explanation!.cellId, hintRes.hintedCellId);
+  const hintedCell = hintRes.cells.find((c) => c.id === hintRes.hintedCellId)!;
+  assert.equal(hintRes.explanation!.digit, hintedCell.solution);
+  assert.ok(hintRes.explanation!.technique.length > 0);
+  assert.ok(hintRes.explanation!.explanation.includes(String(hintedCell.solution)));
+
+  // Per-cell combo scoring: 1st move = 1.0x, 11th consecutive move caps at 2.0x
+  const step1 = calculateCellPlacementPoints('medium', 0); // medium = 1.5x -> 50 * 1.5 * 1.0 = 75
+  assert.equal(step1.points, 75);
+  assert.equal(step1.comboMultiplier, 1.0);
+
+  const stepMax = calculateCellPlacementPoints('medium', 12); // caps at 2.0x -> 50 * 1.5 * 2.0 = 150
+  assert.equal(stepMax.points, 150);
+  assert.equal(stepMax.comboMultiplier, 2.0);
+});
+
+test('13. Local KPI analytics reducer and target evaluator track FTUE, completion rate, mistakes, hints, and rating targets', async () => {
+  const {
+    createInitialKpiState,
+    applyAnalyticsEventToKpiState,
+    evaluateKpiTargets,
+  } = await import('./kpiEngine');
+
+  let state = createInitialKpiState(1733000000000);
+  state = applyAnalyticsEventToKpiState(state, 'tutorial_start', {}, 1733000001000);
+  state = applyAnalyticsEventToKpiState(state, 'tutorial_step_complete', { step: 1 }, 1733000005000);
+  state = applyAnalyticsEventToKpiState(state, 'tutorial_complete', {}, 1733000015000);
+  state = applyAnalyticsEventToKpiState(
+    state,
+    'puzzle_start',
+    { difficulty: 'medium', generation_ms: 14 },
+    1733000020000
+  );
+  state = applyAnalyticsEventToKpiState(state, 'mistake_made', { difficulty: 'medium' }, 1733000040000);
+  state = applyAnalyticsEventToKpiState(state, 'hint_used', { difficulty: 'medium' }, 1733000050000);
+  state = applyAnalyticsEventToKpiState(
+    state,
+    'puzzle_complete',
+    {
+      difficulty: 'medium',
+      time_spent_sec: 420,
+      mistakes_count: 1,
+      hints_used: 1,
+      score: 2800,
+    },
+    1733000440000
+  );
+  state = applyAnalyticsEventToKpiState(state, 'rating_submitted', { stars: 5 }, 1733000450000);
+
+  const targets = evaluateKpiTargets(state);
+  assert.equal(targets.length, 8);
+  const byId = Object.fromEntries(targets.map((t) => [t.id, t]));
+  assert.equal(byId.ftue.met, true);
+  assert.equal(byId.completion.met, true);
+  assert.equal(byId.gen_speed.met, true);
+  assert.equal(byId.mistakes.met, true);
+  assert.equal(byId.hints.met, true);
+  assert.equal(byId.rating.met, true);
+});
+
+
 

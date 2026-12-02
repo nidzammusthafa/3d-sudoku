@@ -6,6 +6,7 @@ import { THEMES, ThemeConfig } from '../game/themes';
 import {
   CameraPreset,
   CellData,
+  FontScale,
   GameMode,
   GameThemeId,
 } from '../game/types';
@@ -96,8 +97,9 @@ export class SudokuSceneManager {
   private bumpTexture: THREE.CanvasTexture;
 
   // Active State
-  private mode: GameMode = 'cube4';
+  private mode: GameMode = 'classic9';
   private theme: ThemeConfig = THEMES.normal;
+  private fontScale: FontScale = 'normal';
   private cells: CellData[] = [];
   private selectedCellId: string | null = null;
   private highlightedDigit = 0;
@@ -769,6 +771,7 @@ export class SudokuSceneManager {
           highlightedNote: activeDigit,
           maxDigit,
           theme: this.theme,
+          fontScale: this.fontScale,
         },
         this.maxAnisotropy
       );
@@ -1235,6 +1238,12 @@ export class SudokuSceneManager {
 
   public isPositionLocked(): boolean {
     return this.positionLocked;
+  }
+
+  public setFontScale(scale: FontScale): void {
+    if (this.fontScale === scale) return;
+    this.fontScale = scale;
+    this.updateTilesVisualState(this.cells, this.selectedCellId);
   }
 
   public getZoomPercent(): number {

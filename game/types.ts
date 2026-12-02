@@ -1,14 +1,49 @@
 export type GameMode = 'cube4' | 'classic9';
 
-export type Difficulty = 'calm' | 'balanced' | 'master';
+export type Difficulty =
+  | 'beginner'
+  | 'easy'
+  | 'medium'
+  | 'hard'
+  | 'expert'
+  | 'master'
+  | 'calm'
+  | 'balanced';
 
 export type GameThemeId = 'normal' | 'battle' | 'cute';
 
-export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
+export type GameState = 'title' | 'playing' | 'paused' | 'gameover' | 'failed';
+
+export type RuleMode = 'standard' | 'zen';
+
+export type FontScale = 'normal' | 'large';
 
 export type CameraPreset = 'eye' | 'top' | 'iso';
 
-export type HubTab = 'profile' | 'stats' | 'ranking' | 'achievements';
+export type HubTab = 'profile' | 'stats' | 'ranking' | 'achievements' | 'kpi';
+
+export interface DifficultySpec {
+  id: Difficulty;
+  label: string;
+  englishLabel: string;
+  clueRangeLabel: string;
+  minClues9x9: number;
+  maxClues9x9: number;
+  targetClues9x9: number;
+  targetClues4x4: number;
+  scoreMultiplier: number;
+  targetDurationLabel: string;
+  targetSeconds: number;
+  mainTechnique: string;
+  designPurpose: string;
+}
+
+export interface SmartHintExplanation {
+  cellId: string;
+  digit: number;
+  technique: string;
+  explanation: string;
+}
 
 export interface CellCoord {
   x: number;
@@ -42,18 +77,53 @@ export interface PuzzleInstance {
   difficulty: Difficulty;
   maxDigit: number;
   cells: CellData[];
+  generationMs?: number;
+  isSymmetric180?: boolean;
 }
 
 export interface RunSnapshot {
   mode: GameMode;
   difficulty: Difficulty;
+  ruleMode?: RuleMode;
   elapsedSeconds: number;
   movesCount: number;
   hintsUsed: number;
   conflictsTriggered: number;
+  mistakesCount?: number;
+  maxMistakes?: number;
+  liveScore?: number;
+  maxCombo?: number;
+  timeBonus?: number;
+  perfectClearBonus?: number;
   score?: number;
   isDailyChallenge?: boolean;
   dailyDateKey?: string;
+  failedByStrikes?: boolean;
+}
+
+export interface SavedGameState {
+  version?: number;
+  mode: GameMode;
+  difficulty: Difficulty;
+  ruleMode: RuleMode;
+  isDailyChallenge: boolean;
+  dailyDateKey: string;
+  cells: CellData[];
+  selectedCellId: string | null;
+  highlightedDigit?: number;
+  notesMode?: boolean;
+  fastInputMode?: boolean;
+  fastInputDigit?: number;
+  history?: MoveRecord[];
+  elapsedSeconds: number;
+  movesCount: number;
+  hintsUsed: number;
+  conflictsTriggered: number;
+  mistakesCount: number;
+  liveScore: number;
+  comboCount: number;
+  maxCombo: number;
+  savedAtMs: number;
 }
 
 export interface UserProfileData {
@@ -124,4 +194,31 @@ export interface AchievementBadge {
   category: 'spatial' | 'precision' | 'mastery' | 'consistency';
   unlocked: boolean;
   progressLabel: string;
+}
+
+export type AnalyticsEventName =
+  | 'tutorial_start'
+  | 'tutorial_step_complete'
+  | 'tutorial_complete'
+  | 'tutorial_skip'
+  | 'puzzle_start'
+  | 'mistake_made'
+  | 'hint_used'
+  | 'undo_used'
+  | 'notes_toggled'
+  | 'puzzle_complete'
+  | 'puzzle_fail'
+  | 'puzzle_abandon'
+  | 'daily_challenge_start'
+  | 'daily_challenge_complete'
+  | 'daily_challenge_opened'
+  | 'daily_challenge_completed'
+  | 'streak_updated'
+  | 'rating_submitted';
+
+export interface AnalyticsEventRecord {
+  id: string;
+  name: AnalyticsEventName;
+  timestampMs: number;
+  params: Record<string, string | number | boolean>;
 }

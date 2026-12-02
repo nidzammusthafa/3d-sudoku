@@ -1,25 +1,37 @@
 'use client';
 
 import React from 'react';
-import { getSubBoxIndex } from '../game/sudokuEngine';
+import { getDifficultySpec, getSubBoxIndex } from '../game/sudokuEngine';
 import { ThemeConfig } from '../game/themes';
 import {
   CameraPreset,
   CellData,
   Difficulty,
+  FontScale,
   GameMode,
   HubTab,
+  RuleMode,
+  SmartHintExplanation,
 } from '../game/types';
 
 interface HudOverlayProps {
   mode: GameMode;
   difficulty: Difficulty;
+  ruleMode: RuleMode;
+  fontScale: FontScale;
   theme: ThemeConfig;
   cells: CellData[];
   selectedCell: CellData | null;
   highlightedDigit: number;
   elapsedSeconds: number;
+  mistakesCount: number;
+  maxMistakes: number;
+  liveScore: number;
+  comboCount: number;
   notesMode: boolean;
+  fastInputMode: boolean;
+  fastInputDigit: number;
+  hintExplanation: SmartHintExplanation | null;
   canUndo: boolean;
   muted: boolean;
   cameraPreset: CameraPreset;
@@ -34,6 +46,10 @@ interface HudOverlayProps {
   onPlaceDigit: (digit: number) => void;
   onHighlightDigit?: (digit: number) => void;
   onToggleNotesMode: () => void;
+  onToggleFastInputMode: () => void;
+  onToggleRuleMode: () => void;
+  onToggleFontScale: () => void;
+  onDismissHintExplanation: () => void;
   onUndo: () => void;
   onSmartHint: () => void;
   onOpenWheelFromDock: () => void;
@@ -67,12 +83,21 @@ export function getCameraPresetLabel(preset: CameraPreset): string {
 export default function HudOverlay({
   mode,
   difficulty,
+  ruleMode,
+  fontScale,
   theme,
   cells,
   selectedCell,
   highlightedDigit,
   elapsedSeconds,
+  mistakesCount,
+  maxMistakes,
+  liveScore,
+  comboCount,
   notesMode,
+  fastInputMode,
+  fastInputDigit,
+  hintExplanation,
   canUndo,
   muted,
   cameraPreset,
@@ -87,6 +112,10 @@ export default function HudOverlay({
   onPlaceDigit,
   onHighlightDigit,
   onToggleNotesMode,
+  onToggleFastInputMode,
+  onToggleRuleMode,
+  onToggleFontScale,
+  onDismissHintExplanation,
   onUndo,
   onSmartHint,
   onOpenWheelFromDock,
@@ -110,11 +139,14 @@ export default function HudOverlay({
   const conflictCount = cells.filter((c) => c.conflict).length;
   const digits = Array.from({ length: maxDigit }, (_, i) => i + 1);
   const presetLabel = getCameraPresetLabel(cameraPreset);
-  const activeDigit =
-    selectedCell && selectedCell.value > 0
-      ? selectedCell.value
-      : highlightedDigit;
+  const activeDigit = fastInputMode && fastInputDigit > 0
+    ? fastInputDigit
+    : selectedCell && selectedCell.value > 0
+    ? selectedCell.value
+    : highlightedDigit;
   const subBoxIndex = selectedCell ? getSubBoxIndex(selectedCell, mode) : null;
+  const diffSpec = getDifficultySpec(difficulty);
+  const comboMultiplier = Math.min(2.0, 1.0 + Math.max(0, comboCount - 1) * 0.1);
 
   return (
     <div
@@ -126,13 +158,13 @@ export default function HudOverlay({
         paddingRight: 'max(0.35rem, env(safe-area-inset-right))',
       }}
     >
-      {/* TOP PERIMETER BAR: Fits 360-390px Mobile Cleanly + Horizontally Scrollable on Ultra-Narrow Screens */}
+      {/* TOP PERIMETER BAR */}
       <div
         data-testid="hud-top-header"
         className="pointer-events-auto w-full max-w-5xl mx-auto flex items-center justify-between gap-1 px-0.5 overflow-x-auto touch-pan-x"
         style={{ scrollbarWidth: 'none' }}
       >
-        {/* Left Telemetry Cluster */}
+        {/* Left Telemetry Cluster: Progress, Timer, Mistakes (3 Strikes / Zen), Live Score & Combo */}
         <div
           className="shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-xl shadow-lg min-h-[38px]"
           style={{
@@ -179,6 +211,66 @@ export default function HudOverlay({
             >
               {formatDuration(elapsedSeconds)}
             </span>
+            <span aria-hidden="true" style={{ color: theme.ui.textMuted }}>
+              ·
+            </span>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-mistakes-badge"
+              title="Klik untuk beralih antara Mode Standar (Batas 3 Kesalahan) dan Mode Zen"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleRuleMode();
+              }}
+              className="px-1.5 py-0.5 rounded text-[10px] sm:text-[11px] font-mono font-bold tabular-nums transition-transform active:scale-95"
+              style={{
+                backgroundColor:
+                  ruleMode === 'standard' && mistakesCount > 0
+                    ? theme.ui.dangerBg
+                    : theme.ui.buttonBg,
+                color:
+                  ruleMode === 'standard' && mistakesCount > 0
+                    ? theme.ui.dangerText
+                    : theme.ui.textPrimary,
+                border: `1px solid ${
+                  ruleMode === 'standard' && mistakesCount > 0
+                    ? theme.ui.dangerBorder
+                    : theme.ui.panelBorder
+                }`,
+              }}
+            >
+              {ruleMode === 'standard'
+                ? `✕ ${mistakesCount}/${maxMistakes}`
+                : 'Zen ∞'}
+            </button>
+
+            <span
+              data-testid="hud-live-score"
+              className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums"
+              style={{
+                backgroundColor: theme.ui.accentSoftBg,
+                color: theme.ui.textPrimary,
+              }}
+            >
+              <span>{liveScore.toLocaleString()} pts</span>
+              {comboCount > 1 && (
+                <span style={{ color: theme.ui.accentBg }}>
+                  {comboMultiplier.toFixed(1)}x
+                </span>
+              )}
+            </span>
+
+            <span
+              className="hidden md:inline px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold"
+              style={{
+                backgroundColor: theme.ui.buttonBg,
+                color: theme.ui.textSecondary,
+              }}
+            >
+              {diffSpec.label}
+            </span>
+
             {isDailyChallenge && (
               <span
                 className="hidden sm:inline px-1.5 py-0.5 rounded text-[10px] font-mono font-bold"
@@ -207,7 +299,7 @@ export default function HudOverlay({
           )}
         </div>
 
-        {/* Right Quick Utility Controls (Scrollable horizontally if screen < 350px, fits completely on 360px+) */}
+        {/* Right Quick Utility Controls */}
         <div
           data-testid="hud-header-controls"
           className="flex items-center gap-1 p-1 rounded-xl shadow-lg overflow-x-auto touch-pan-x max-w-full"
@@ -283,7 +375,37 @@ export default function HudOverlay({
             </button>
           </div>
 
-          {/* Lock Board Position Toggle (Kunci Posisi agar tidak bergoyang) */}
+          {/* Accessibility Font Scaling Toggle (A / A+) */}
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="hud-font-scale"
+            title="Perbesar Ukuran Huruf Angka di Papan (Aksesibilitas Font Scaling)"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleFontScale();
+            }}
+            aria-pressed={fontScale === 'large'}
+            aria-label="Toggle Large Board Font Scale"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] px-1.5 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center transition-transform active:scale-95 whitespace-nowrap"
+            style={{
+              backgroundColor:
+                fontScale === 'large'
+                  ? theme.ui.buttonActiveBg
+                  : theme.ui.buttonBg,
+              color:
+                fontScale === 'large'
+                  ? theme.ui.buttonActiveText
+                  : theme.ui.buttonText,
+              border: `1px solid ${
+                fontScale === 'large' ? theme.ui.accentBorder : 'transparent'
+              }`,
+            }}
+          >
+            {fontScale === 'large' ? 'A+' : 'A'}
+          </button>
+
+          {/* Lock Board Position Toggle */}
           <button
             type="button"
             tabIndex={-1}
@@ -299,7 +421,7 @@ export default function HudOverlay({
                 ? 'Unlock Board Position (Currently Locked)'
                 : 'Lock Board Position to Prevent Wobble'
             }
-            className="shrink-0 min-h-[30px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center gap-0.5 transition-transform active:scale-95 whitespace-nowrap"
             style={{
               backgroundColor: positionLocked
                 ? theme.ui.buttonActiveBg
@@ -312,33 +434,10 @@ export default function HudOverlay({
               }`,
             }}
           >
-            {positionLocked ? (
-              <svg
-                viewBox="0 0 24 24"
-                className="w-3 h-3 shrink-0"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-              >
-                <rect x="4" y="11" width="16" height="10" rx="2" />
-                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-              </svg>
-            ) : (
-              <svg
-                viewBox="0 0 24 24"
-                className="w-3 h-3 shrink-0"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <rect x="4" y="11" width="16" height="10" rx="2" />
-                <path d="M8 11V7a4 4 0 0 1 7.5-1.5" />
-              </svg>
-            )}
             <span>{positionLocked ? 'Kunci ON' : 'Kunci'}</span>
           </button>
 
-          {/* Camera View Preset Cycle (Default: LURUS / Eye-Level Straight) */}
+          {/* Camera View Preset Cycle */}
           <button
             type="button"
             tabIndex={-1}
@@ -349,22 +448,12 @@ export default function HudOverlay({
               onCycleCamera();
             }}
             aria-label={`Switch Camera View (Current: ${presetLabel})`}
-            className="shrink-0 min-h-[30px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
             style={{
               backgroundColor: theme.ui.buttonBg,
               color: theme.ui.buttonText,
             }}
           >
-            <svg
-              viewBox="0 0 24 24"
-              className="w-3 h-3 shrink-0"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M12 3L4 7.5v9L12 21l8-4.5v-9L12 3z" />
-              <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
-            </svg>
             <span>{presetLabel}</span>
           </button>
 
@@ -377,7 +466,7 @@ export default function HudOverlay({
               onCycleTheme();
             }}
             aria-label={`Switch Theme (Current: ${theme.shortLabel})`}
-            className="shrink-0 min-h-[30px] min-w-[30px] px-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[28px] sm:min-w-[30px] px-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
             style={{
               backgroundColor: theme.ui.buttonBg,
               color: theme.ui.buttonText,
@@ -406,7 +495,7 @@ export default function HudOverlay({
             }}
             aria-label={muted ? 'Unmute Audio' : 'Mute Audio'}
             aria-pressed={muted}
-            className="shrink-0 min-h-[30px] min-w-[30px] rounded-lg flex items-center justify-center transition-transform active:scale-95"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[28px] sm:min-w-[30px] rounded-lg flex items-center justify-center transition-transform active:scale-95"
             style={{
               backgroundColor: muted
                 ? theme.ui.accentSoftBg
@@ -440,18 +529,18 @@ export default function HudOverlay({
             )}
           </button>
 
-          {/* Ranking & Stats Hub */}
+          {/* Ranking & KPI Hub */}
           <button
             type="button"
             tabIndex={-1}
-            title="Login, Statistik & Papan Ranking (Shortcut: L)"
+            title="Login, Statistik, Target KPI & Papan Ranking (Shortcut: L)"
             data-testid="hud-open-hub"
             onClick={(e) => {
               e.currentTarget.blur();
               onOpenHub('ranking');
             }}
             aria-label="Open Ranking and Statistics Hub"
-            className="shrink-0 min-h-[30px] min-w-[30px] px-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[28px] sm:min-w-[30px] px-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
             style={{
               backgroundColor: isAuthenticated
                 ? theme.ui.accentSoftBg
@@ -476,7 +565,7 @@ export default function HudOverlay({
               <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
               <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
             </svg>
-            <span className="hidden xl:inline">Rank</span>
+            <span className="hidden xl:inline">Hub</span>
           </button>
 
           {/* Pause Game */}
@@ -488,7 +577,7 @@ export default function HudOverlay({
               onPause();
             }}
             aria-label="Pause Game"
-            className="shrink-0 min-h-[30px] min-w-[30px] rounded-lg flex items-center justify-center transition-transform active:scale-95"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[28px] sm:min-w-[30px] rounded-lg flex items-center justify-center transition-transform active:scale-95"
             style={{
               backgroundColor: theme.ui.buttonBg,
               color: theme.ui.buttonText,
@@ -507,12 +596,61 @@ export default function HudOverlay({
         </div>
       </div>
 
-      {/* BOTTOM COLLAPSIBLE TOUCH DOCK (Sits below dedicated 3D viewport — Zero Board Occlusion) */}
+      {/* BOTTOM COLLAPSIBLE TOUCH DOCK */}
       <div
         data-testid="hud-bottom-dock"
         className="w-full max-w-2xl mx-auto flex flex-col items-center px-1"
       >
-        {/* Slim Utility Strip: Selected Cell + Sub-Box Info + Active Glowing Digit Badge + Straight Fit Reset + Zoom + Collapse Toggle */}
+        {/* Smart Hint Logical Technique Explanation Banner (GDD Section 2.4) */}
+        {hintExplanation && (
+          <div
+            data-testid="hud-smart-hint-banner"
+            className="pointer-events-auto w-full mb-1.5 px-3 py-2 rounded-xl shadow-xl flex items-start justify-between gap-2"
+            style={{
+              backgroundColor: theme.ui.panelBgSolid,
+              border: `1.5px solid ${theme.ui.accentBorder}`,
+              color: theme.ui.textPrimary,
+            }}
+            role="status"
+          >
+            <div className="text-xs leading-snug">
+              <div className="font-mono font-bold flex items-center gap-1.5">
+                <span style={{ color: theme.ui.accentBg }}>
+                  💡 Smart Hint · {hintExplanation.technique}
+                </span>
+                <span
+                  className="px-1.5 py-0.2 rounded text-[10px]"
+                  style={{
+                    backgroundColor: theme.ui.accentSoftBg,
+                    color: theme.ui.textPrimary,
+                  }}
+                >
+                  Angka {hintExplanation.digit}
+                </span>
+              </div>
+              <p
+                className="mt-0.5 text-[11px] sm:text-xs"
+                style={{ color: theme.ui.textSecondary }}
+              >
+                {hintExplanation.explanation}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onDismissHintExplanation}
+              aria-label="Tutup Penjelasan Hint"
+              className="shrink-0 px-2 py-0.5 rounded-lg text-xs font-mono font-bold"
+              style={{
+                backgroundColor: theme.ui.buttonBg,
+                color: theme.ui.textSecondary,
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* Slim Utility Strip */}
         <div className="pointer-events-auto w-full flex items-center justify-between gap-1 mb-1">
           <div
             className="flex items-center gap-1 overflow-x-auto"
@@ -551,6 +689,37 @@ export default function HudOverlay({
                 )}
               </div>
             )}
+
+            {/* Fast Input / Number-First Mode Toggle (GDD Section 2.4) */}
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-fast-input-toggle"
+              title="Mode Input Cepat (Kunci angka di numpad lalu ketuk beberapa sel beruntun)"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleFastInputMode();
+              }}
+              aria-pressed={fastInputMode}
+              className="min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold shadow flex items-center gap-1 active:scale-95 whitespace-nowrap"
+              style={{
+                backgroundColor: fastInputMode
+                  ? theme.ui.buttonActiveBg
+                  : theme.ui.panelBg,
+                color: fastInputMode
+                  ? theme.ui.buttonActiveText
+                  : theme.ui.textPrimary,
+                border: `1px solid ${
+                  fastInputMode ? theme.ui.accentBorder : theme.ui.panelBorder
+                }`,
+              }}
+            >
+              <span>
+                {fastInputMode
+                  ? `⚡ Fast ON${fastInputDigit > 0 ? ` (${fastInputDigit})` : ''}`
+                  : '⚡ Fast Input'}
+              </span>
+            </button>
 
             {activeDigit > 0 && (
               <button
@@ -695,7 +864,7 @@ export default function HudOverlay({
               color: theme.ui.textPrimary,
             }}
           >
-            {/* Row 1 (Cube 4x4x4 Only): Layer Focus (L1 Top .. L4 Bottom) & Vertical Layer Spread Slider */}
+            {/* Row 1 (Cube 4x4x4 Only): Layer Focus & Vertical Layer Spread Slider */}
             {mode === 'cube4' && (
               <div className="flex items-center justify-between gap-2 pb-1 border-b border-current/10">
                 <div
@@ -755,7 +924,6 @@ export default function HudOverlay({
                   ))}
                 </div>
 
-                {/* Vertical Layer Spread Slider */}
                 <label className="flex items-center gap-1.5 flex-1 min-w-[110px] max-w-[210px] text-[11px] font-mono">
                   <span
                     className="whitespace-nowrap"
@@ -915,6 +1083,7 @@ export default function HudOverlay({
               <button
                 type="button"
                 tabIndex={-1}
+                data-testid="hud-smart-hint-button"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onSmartHint();
@@ -942,7 +1111,7 @@ export default function HudOverlay({
               </button>
             </div>
 
-            {/* Row 3: Ergonomic Digit Keypad (4-col for Cube 4x4x4; 5x2 on Mobile & 9x1 on Desktop for Monolith 9x9) */}
+            {/* Row 3: Ergonomic Digit Keypad with Auto-Disable when remaining === 0 */}
             <div
               className={
                 mode === 'cube4'
@@ -954,26 +1123,31 @@ export default function HudOverlay({
             >
               {digits.map((digit) => {
                 const remaining = remainingCounts[digit] ?? 0;
+                const isCompleted = remaining === 0;
                 const isSelectedVal =
                   selectedCell && !notesMode && selectedCell.value === digit;
                 const isNoteVal =
                   selectedCell &&
                   notesMode &&
                   selectedCell.notes.includes(digit);
+                const isFastLocked = fastInputMode && fastInputDigit === digit;
                 const isMemoryGlow = activeDigit === digit;
-                const isActive = Boolean(isSelectedVal || isNoteVal);
+                const isActive = Boolean(
+                  isSelectedVal || isNoteVal || isFastLocked
+                );
 
                 return (
                   <button
                     key={digit}
                     type="button"
                     tabIndex={-1}
+                    disabled={isCompleted && !isSelectedVal}
                     onClick={(e) => {
                       e.currentTarget.blur();
                       onPlaceDigit(digit);
                     }}
                     aria-label={`Place Digit ${digit} (${remaining} remaining)`}
-                    className="relative min-h-[42px] sm:min-h-[48px] rounded-xl font-mono flex flex-col items-center justify-center transition-all active:scale-95 shadow-sm"
+                    className="relative min-h-[42px] sm:min-h-[48px] rounded-xl font-mono flex flex-col items-center justify-center transition-all active:scale-95 shadow-sm disabled:cursor-not-allowed"
                     style={{
                       backgroundColor: isActive
                         ? theme.ui.buttonActiveBg
@@ -994,13 +1168,10 @@ export default function HudOverlay({
                         isActive || isMemoryGlow
                           ? `0 0 14px ${theme.ui.accentSoftBg}`
                           : undefined,
-                      opacity:
-                        remaining === 0 && !isActive && !isMemoryGlow
-                          ? 0.55
-                          : 1,
+                      opacity: isCompleted && !isActive ? 0.38 : 1,
                     }}
                   >
-                    {isMemoryGlow && (
+                    {(isMemoryGlow || isFastLocked) && (
                       <span
                         className="absolute top-1 right-1.5 w-1.5 h-1.5 rounded-full"
                         style={{
@@ -1015,7 +1186,7 @@ export default function HudOverlay({
                       {digit}
                     </span>
                     <span className="text-[10px] opacity-80 leading-none mt-0.5 tabular-nums">
-                      {remaining} sisa
+                      {isCompleted ? '✓ Penuh' : `${remaining} sisa`}
                     </span>
                   </button>
                 );

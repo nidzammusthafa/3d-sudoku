@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PeerRelation } from '../game/sudokuEngine';
 import { ThemeConfig } from '../game/themes';
+import { FontScale } from '../game/types';
 
 export interface TileFaceDescriptor {
   value: number;
@@ -13,6 +14,7 @@ export interface TileFaceDescriptor {
   highlightedNote?: number;
   maxDigit: number;
   theme: ThemeConfig;
+  fontScale?: FontScale;
 }
 
 const textureCache = new Map<string, THREE.CanvasTexture>();
@@ -30,6 +32,7 @@ function buildCacheKey(desc: TileFaceDescriptor): string {
     desc.sameDigit ? 'M' : '0',
     desc.peerRelation || 'none',
     effectiveHighlightNote,
+    desc.fontScale || 'normal',
     desc.notes.join(','),
   ].join('|');
 }
@@ -366,12 +369,13 @@ export function getTileFaceTexture(
   }
 
   // 7. Main Digit OR Pencil Candidate Notes OR Empty Center Reticle
+  const isLargeFont = desc.fontScale === 'large';
   if (desc.value > 0) {
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font =
-      '800 160px "JetBrains Mono", "Plus Jakarta Sans", system-ui, sans-serif';
+    const mainFontPx = isLargeFont ? 184 : 160;
+    ctx.font = `800 ${mainFontPx}px "JetBrains Mono", "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.lineJoin = 'round';
     ctx.miterLimit = 2;
 
@@ -385,7 +389,7 @@ export function getTileFaceTexture(
 
     // Contrasting outline stroke so digit stays 100% legible at any zoom or angle
     ctx.strokeStyle = textStrokeColor;
-    ctx.lineWidth = 10;
+    ctx.lineWidth = isLargeFont ? 12 : 10;
     ctx.strokeText(String(desc.value), size / 2, size / 2 + 4);
 
     ctx.fillStyle = textColor;
@@ -407,7 +411,7 @@ export function getTileFaceTexture(
 
     if (desc.maxDigit === 4) {
       // 2x2 grid for Cube 4x4x4 notes
-      ctx.font = '800 68px "JetBrains Mono", monospace';
+      ctx.font = `800 ${isLargeFont ? 76 : 68}px "JetBrains Mono", monospace`;
       const positions: Record<number, [number, number]> = {
         1: [80, 82],
         2: [176, 82],
@@ -436,7 +440,7 @@ export function getTileFaceTexture(
       }
     } else {
       // 3x3 grid for Monolith 9x9 notes
-      ctx.font = '800 50px "JetBrains Mono", monospace';
+      ctx.font = `800 ${isLargeFont ? 56 : 50}px "JetBrains Mono", monospace`;
       for (const n of desc.notes) {
         if (n < 1 || n > 9) continue;
         const col = (n - 1) % 3;

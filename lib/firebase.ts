@@ -32,6 +32,7 @@ import {
   sanitizeDisplayName,
   sanitizeId,
   sanitizePhotoURL,
+  toCloudDifficulty,
 } from '../game/careerEngine';
 import {
   Difficulty,
@@ -399,13 +400,14 @@ export async function syncMatchWinToCloud(params: {
   const matchId = sanitizeId(match.matchId, `m_${Date.now()}`);
   const matchPath = `users/${uid}/matches/${matchId}`;
   const matchRef = doc(db, 'users', uid, 'matches', matchId);
+  const cloudDifficulty = toCloudDifficulty(match.difficulty);
 
   try {
     await setDoc(matchRef, {
       matchId,
       uid,
       mode: match.mode,
-      difficulty: match.difficulty,
+      difficulty: cloudDifficulty,
       elapsedSeconds: Math.max(1, Math.min(86400, Math.round(match.elapsedSeconds))),
       hintsUsed: Math.max(0, Math.min(100, Math.round(match.hintsUsed))),
       conflictsCount: Math.max(0, Math.min(1000, Math.round(match.conflictsCount))),
@@ -419,7 +421,7 @@ export async function syncMatchWinToCloud(params: {
   }
 
   // 5. Upsert /leaderboard/{uid}_{mode}_{difficulty}
-  const entryId = sanitizeId(`${uid}_${match.mode}_${match.difficulty}`);
+  const entryId = sanitizeId(`${uid}_${match.mode}_${cloudDifficulty}`);
   const lbPath = `leaderboard/${entryId}`;
   const lbRef = doc(db, 'leaderboard', entryId);
   const rankTier = getArchitectRankTier(nextProfile.totalScore).title.slice(0, 32);
@@ -440,7 +442,7 @@ export async function syncMatchWinToCloud(params: {
         displayName: nextProfile.displayName,
         photoURL: nextProfile.photoURL,
         mode: match.mode,
-        difficulty: match.difficulty,
+        difficulty: cloudDifficulty,
         bestTimeSeconds: Math.max(1, Math.min(86400, Math.round(match.elapsedSeconds))),
         score: Math.max(1, Math.min(100000, Math.round(match.score))),
         hintsUsed: Math.max(0, Math.min(100, Math.round(match.hintsUsed))),

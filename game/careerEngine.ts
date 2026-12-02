@@ -1,3 +1,4 @@
+import { getDifficultySpec } from './sudokuEngine';
 import {
   AchievementBadge,
   ArchitectRankInfo,
@@ -23,13 +24,22 @@ export const BLUEPRINT_LIMITS = {
 } as const;
 
 export function sanitizeId(raw: string, fallback = 'guest_user'): string {
-  const cleaned = raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, BLUEPRINT_LIMITS.UID_MAX);
+  const cleaned = raw
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, BLUEPRINT_LIMITS.UID_MAX);
   return cleaned.length >= 1 ? cleaned : fallback;
 }
 
-export function sanitizeDisplayName(raw: string | null | undefined, fallback = 'KUBO Architect'): string {
-  const trimmed = (raw || '').trim().slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX);
-  return trimmed.length >= BLUEPRINT_LIMITS.DISPLAY_NAME_MIN ? trimmed : fallback;
+export function sanitizeDisplayName(
+  raw: string | null | undefined,
+  fallback = 'KUBO Architect'
+): string {
+  const trimmed = (raw || '')
+    .trim()
+    .slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX);
+  return trimmed.length >= BLUEPRINT_LIMITS.DISPLAY_NAME_MIN
+    ? trimmed
+    : fallback;
 }
 
 export function sanitizePhotoURL(raw: string | null | undefined): string {
@@ -39,7 +49,32 @@ export function sanitizePhotoURL(raw: string | null | undefined): string {
 }
 
 /**
- * Computes deterministic match performance score (150 .. 100000)
+ * Maps all 6 GDD difficulties to the 3 Firestore-rule-validated bucket keys ('calm' | 'balanced' | 'master')
+ */
+export function toCloudDifficulty(
+  diff: Difficulty
+): 'calm' | 'balanced' | 'master' {
+  switch (diff) {
+    case 'beginner':
+    case 'easy':
+    case 'calm':
+      return 'calm';
+    case 'medium':
+    case 'hard':
+    case 'balanced':
+      return 'balanced';
+    case 'expert':
+    case 'master':
+      return 'master';
+  }
+}
+
+/**
+ * Computes deterministic match performance score (150 .. 100000) following GDD Section 2.6:
+ * - Per-cell & combo points (or base difficulty score)
+ * - Time Bonus for finishing under target duration
+ * - Daily Challenge Bonus
+ * - +20% Perfect Clear Bonus when 0 hints and 0 mistakes/conflicts
  */
 export function calculateMatchScore(params: {
   mode: GameMode;
@@ -48,6 +83,7 @@ export function calculateMatchScore(params: {
   hintsUsed: number;
   conflictsCount: number;
   isDailyChallenge?: boolean;
+  liveCellScore?: number;
 }): number {
   const {
     mode,
@@ -56,57 +92,45 @@ export function calculateMatchScore(params: {
     hintsUsed,
     conflictsCount,
     isDailyChallenge = false,
+    liveCellScore = 0,
   } = params;
 
-  const baseScores: Record<GameMode, Record<Difficulty, number>> = {
-    cube4: {
-      calm: 900,
-      balanced: 1450,
-      master: 2150,
-    },
-    classic9: {
-      calm: 1250,
-      balanced: 1950,
-      master: 2850,
-    },
-  };
+  const spec = getDifficultySpec(difficulty);
+  const modeFactor = mode === 'classic9' ? 1.15 : 1.0;
+  const base = Math.max(
+    liveCellScore,
+    Math.round(1100 * spec.scoreMultiplier * modeFactor)
+  );
+  const par =
+    mode === 'cube4'
+      ? Math.round(spec.targetSeconds * 0.65)
+      : spec.targetSeconds;
+  const clampedElapsed = Math.max(
+    1,
+    Math.min(86400, Math.round(elapsedSeconds))
+  );
 
-  const parSecondsMap: Record<GameMode, Record<Difficulty, number>> = {
-    cube4: {
-      calm: 240,
-      balanced: 360,
-      master: 500,
-    },
-    classic9: {
-      calm: 420,
-      balanced: 650,
-      master: 960,
-    },
-  };
+  // Speed bonus when solved faster than target duration
+  const timeRatio = Math.max(0, (par - clampedElapsed) / Math.max(1, par));
+  const speedBonus = Math.round(timeRatio * 650 * spec.scoreMultiplier);
 
-  const base = baseScores[mode][difficulty];
-  const par = parSecondsMap[mode][difficulty];
-  const clampedElapsed = Math.max(1, Math.min(86400, Math.round(elapsedSeconds)));
+  // Daily Challenge bonus
+  const dailyBonus = isDailyChallenge ? 300 : 0;
 
-  // Speed bonus up to +850 points when solved faster than par
-  const timeRatio = Math.max(0, (par - clampedElapsed) / par);
-  const speedBonus = Math.round(timeRatio * 850);
-
-  // Flawless precision bonus
-  const isFlawless = hintsUsed === 0 && conflictsCount === 0;
-  const flawlessBonus = isFlawless ? 350 : 0;
-
-  // Daily 3D Challenge bonus
-  const dailyBonus = isDailyChallenge ? 250 : 0;
-
-  // Penalties
+  // Penalties for hints and mistakes
   const hintPenalty = Math.max(0, hintsUsed) * 160;
-  const conflictPenalty = Math.max(0, conflictsCount) * 65;
+  const conflictPenalty = Math.max(0, conflictsCount) * 85;
 
-  const rawScore =
-    base + speedBonus + flawlessBonus + dailyBonus - hintPenalty - conflictPenalty;
+  const subtotal = Math.max(
+    150,
+    base + speedBonus + dailyBonus - hintPenalty - conflictPenalty
+  );
 
-  return Math.max(150, Math.min(100000, Math.round(rawScore)));
+  // GDD Section 2.6: +20% Perfect Clear bonus (0 mistakes & 0 hints)
+  const isFlawless = hintsUsed === 0 && conflictsCount === 0;
+  const finalScore = isFlawless ? Math.round(subtotal * 1.2) : subtotal;
+
+  return Math.max(150, Math.min(100000, finalScore));
 }
 
 /**
@@ -262,7 +286,9 @@ export function evaluateAchievements(
   profile: UserProfileData,
   matches: MatchRecordData[]
 ): AchievementBadge[] {
-  const hasMasterWin = matches.some((m) => m.difficulty === 'master');
+  const hasMasterWin = matches.some(
+    (m) => m.difficulty === 'master' || m.difficulty === 'expert'
+  );
   const hasDailyWin = matches.some((m) => m.isDailyChallenge);
   const fastCube4 =
     profile.bestTimeCube4 > 0 && profile.bestTimeCube4 <= 120;
@@ -330,7 +356,7 @@ export function evaluateAchievements(
     {
       id: 'master_tactician',
       title: 'Master Tactician',
-      description: 'Conquer any 3D board on Master difficulty.',
+      description: 'Conquer any 3D board on Expert or Master difficulty.',
       category: 'mastery',
       unlocked: hasMasterWin,
       progressLabel: hasMasterWin ? 'Unlocked' : '0 / 1 Master Win',
@@ -355,6 +381,37 @@ export function evaluateAchievements(
 }
 
 /**
+ * GDD Section 3.3: Daily Challenge difficulty varies by day of the week
+ * (Monday = Easy/Mudah, ramping up to Sunday = Expert/Ahli)
+ */
+export function getScheduledDailyDifficulty(dateKey?: string): Difficulty {
+  const safeKey = (
+    dateKey || new Date().toISOString().slice(0, 10)
+  ).slice(0, 10);
+  const parts = safeKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return 'medium';
+  const dateObj = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  const dayOfWeek = dateObj.getUTCDay(); // 0 = Sunday, 1 = Monday .. 6 = Saturday
+  switch (dayOfWeek) {
+    case 1:
+      return 'easy'; // Senin: Mudah
+    case 2:
+      return 'easy'; // Selasa: Mudah
+    case 3:
+      return 'medium'; // Rabu: Sedang
+    case 4:
+      return 'medium'; // Kamis: Sedang
+    case 5:
+      return 'hard'; // Jumat: Sulit
+    case 6:
+      return 'hard'; // Sabtu: Sulit
+    case 0:
+    default:
+      return 'expert'; // Minggu: Ahli
+  }
+}
+
+/**
  * Generates deterministic Daily 3D Challenge metadata & numeric seed from a date string YYYY-MM-DD
  */
 export function getDailyChallengeInfo(dateStr?: string): {
@@ -364,7 +421,10 @@ export function getDailyChallengeInfo(dateStr?: string): {
   recommendedMode: GameMode;
   recommendedDifficulty: Difficulty;
 } {
-  const dateKey = (dateStr || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const dateKey = (dateStr || new Date().toISOString().slice(0, 10)).slice(
+    0,
+    10
+  );
   let hash = 2166136261;
   for (let i = 0; i < dateKey.length; i++) {
     hash ^= dateKey.charCodeAt(i);
@@ -375,8 +435,102 @@ export function getDailyChallengeInfo(dateStr?: string): {
     dateKey,
     seedCube4: (unsigned ^ 0x4b554234) >>> 0,
     seedClassic9: (unsigned ^ 0x4b554239) >>> 0,
-    recommendedMode: unsigned % 2 === 0 ? 'cube4' : 'classic9',
-    recommendedDifficulty: 'balanced',
+    recommendedMode: 'classic9',
+    recommendedDifficulty: getScheduledDailyDifficulty(dateKey),
+  };
+}
+
+/**
+ * Builds Monthly Daily Challenge Calendar & Monthly Trophy status (GDD Section 3.3)
+ */
+export interface DailyCalendarDay {
+  dateKey: string;
+  dayNumber: number;
+  difficulty: Difficulty;
+  scheduledDifficulty: Difficulty;
+  completed: boolean;
+  isToday: boolean;
+}
+
+export function getMonthlyDailyCalendar(
+  completedDates: string[],
+  referenceDateStr?: string
+): {
+  yearMonth: string;
+  monthLabel: string;
+  daysInMonth: number;
+  completedInMonth: number;
+  completedCount: number;
+  trophyTier: 'none' | 'bronze' | 'silver' | 'gold';
+  trophyLabel: string;
+  days: DailyCalendarDay[];
+} {
+  const todayKey = (
+    referenceDateStr || new Date().toISOString().slice(0, 10)
+  ).slice(0, 10);
+  const [yearStr, monthStr] = todayKey.split('-');
+  const year = Number(yearStr) || 2026;
+  const month = Number(monthStr) || 12; // 1..12
+  const yearMonth = `${year}-${String(month).padStart(2, '0')}`;
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const completedSet = new Set(completedDates);
+
+  const monthNames = [
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember',
+  ];
+  const monthLabel = `${monthNames[(month - 1) % 12]} ${year}`;
+
+  const days: DailyCalendarDay[] = [];
+  let completedInMonth = 0;
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateKey = `${yearMonth}-${String(d).padStart(2, '0')}`;
+    const completed = completedSet.has(dateKey);
+    if (completed) completedInMonth++;
+    const schedDiff = getScheduledDailyDifficulty(dateKey);
+    days.push({
+      dateKey,
+      dayNumber: d,
+      difficulty: schedDiff,
+      scheduledDifficulty: schedDiff,
+      completed,
+      isToday: dateKey === todayKey,
+    });
+  }
+
+  let trophyTier: 'none' | 'bronze' | 'silver' | 'gold' = 'none';
+  let trophyLabel = 'Belum Terbuka (Min. 5 Hari)';
+  if (completedInMonth >= daysInMonth) {
+    trophyTier = 'gold';
+    trophyLabel = 'Trofi Emas Bulanan (100% Selesai)';
+  } else if (completedInMonth >= 15) {
+    trophyTier = 'silver';
+    trophyLabel = 'Trofi Perak Bulanan (15+ Hari)';
+  } else if (completedInMonth >= 5) {
+    trophyTier = 'bronze';
+    trophyLabel = 'Trofi Perunggu Bulanan (5+ Hari)';
+  }
+
+  return {
+    yearMonth,
+    monthLabel,
+    daysInMonth,
+    completedInMonth,
+    completedCount: completedInMonth,
+    trophyTier,
+    trophyLabel,
+    days,
   };
 }
 
@@ -397,7 +551,6 @@ export function mergeLeaderboardEntries(
 ): LeaderboardEntryData[] {
   const byId = new Map<string, LeaderboardEntryData>();
 
-  // Only include local entries if they belong to an authenticated user (never 'local_architect' guest)
   for (const l of localEntries) {
     if (l.uid && l.uid !== 'local_architect') {
       byId.set(l.entryId, { ...l, source: 'cloud' });
@@ -413,8 +566,15 @@ export function mergeLeaderboardEntries(
   return Array.from(byId.values())
     .filter((entry) => {
       if (modeFilter !== 'all' && entry.mode !== modeFilter) return false;
-      if (difficultyFilter !== 'all' && entry.difficulty !== difficultyFilter) {
-        return false;
+      if (difficultyFilter !== 'all') {
+        const entryBucket = toCloudDifficulty(entry.difficulty);
+        const filterBucket = toCloudDifficulty(difficultyFilter);
+        if (
+          entry.difficulty !== difficultyFilter &&
+          entryBucket !== filterBucket
+        ) {
+          return false;
+        }
       }
       return true;
     })

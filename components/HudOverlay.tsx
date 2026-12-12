@@ -8,15 +8,15 @@ import {
   CellData,
   Difficulty,
   FontScale,
-  GameMode,
   HubTab,
   RuleMode,
   SingleRemainingDigitInfo,
   SmartHintExplanation,
+  ViewMode,
 } from '../game/types';
 
 interface HudOverlayProps {
-  mode: GameMode;
+  viewMode: ViewMode;
   difficulty: Difficulty;
   ruleMode: RuleMode;
   fontScale: FontScale;
@@ -38,13 +38,12 @@ interface HudOverlayProps {
   cameraPreset: CameraPreset;
   positionLocked: boolean;
   zoomPercent: number;
-  activeLayer: number | null;
-  layerSpread: number;
   dockCollapsed: boolean;
   remainingCounts: Record<number, number>;
   singleRemainingDigit?: SingleRemainingDigitInfo | null;
   isDailyChallenge?: boolean;
   isAuthenticated?: boolean;
+  onToggleViewMode: () => void;
   onPlaceDigit: (digit: number) => void;
   onAutoFinishSingleDigit?: () => void;
   onHighlightDigit?: (digit: number) => void;
@@ -66,8 +65,6 @@ interface HudOverlayProps {
   onToggleMute: () => void;
   onPause: () => void;
   onOpenHub: (tab: HubTab) => void;
-  onSetActiveLayer: (layer: number | null) => void;
-  onSetLayerSpread: (spread: number) => void;
   onToggleDockCollapsed: () => void;
 }
 
@@ -84,7 +81,7 @@ export function getCameraPresetLabel(preset: CameraPreset): string {
 }
 
 export default function HudOverlay({
-  mode,
+  viewMode,
   difficulty,
   ruleMode,
   fontScale,
@@ -106,13 +103,12 @@ export default function HudOverlay({
   cameraPreset,
   positionLocked,
   zoomPercent,
-  activeLayer,
-  layerSpread,
   dockCollapsed,
   remainingCounts,
   singleRemainingDigit = null,
   isDailyChallenge = false,
   isAuthenticated = false,
+  onToggleViewMode,
   onPlaceDigit,
   onAutoFinishSingleDigit,
   onHighlightDigit,
@@ -134,22 +130,20 @@ export default function HudOverlay({
   onToggleMute,
   onPause,
   onOpenHub,
-  onSetActiveLayer,
-  onSetLayerSpread,
   onToggleDockCollapsed,
 }: HudOverlayProps) {
-  const maxDigit = mode === 'cube4' ? 4 : 9;
+  const maxDigit = 9;
   const totalCells = cells.length;
   const filledCells = cells.filter((c) => c.value > 0 && !c.conflict).length;
   const conflictCount = cells.filter((c) => c.conflict).length;
-  const digits = Array.from({ length: maxDigit }, (_, i) => i + 1);
+  const digits = [1, 2, 3, 4, 5, 6, 7, 8, 9];
   const presetLabel = getCameraPresetLabel(cameraPreset);
   const activeDigit = fastInputMode && fastInputDigit > 0
     ? fastInputDigit
     : selectedCell && selectedCell.value > 0
     ? selectedCell.value
     : highlightedDigit;
-  const subBoxIndex = selectedCell ? getSubBoxIndex(selectedCell, mode) : null;
+  const subBoxIndex = selectedCell ? getSubBoxIndex(selectedCell, 'classic9') : null;
   const diffSpec = getDifficultySpec(difficulty);
   const comboMultiplier = Math.min(2.0, 1.0 + Math.max(0, comboCount - 1) * 0.1);
 
@@ -171,7 +165,7 @@ export default function HudOverlay({
       >
         {/* Left Telemetry Cluster: Progress, Timer, Mistakes (3 Strikes / Zen), Live Score & Combo */}
         <div
-          className="shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-xl shadow-lg min-h-[38px]"
+          className="shrink-0 flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 rounded-xl shadow-lg min-h-[36px] sm:min-h-[38px]"
           style={{
             backgroundColor: theme.ui.panelBg,
             border: `1.5px solid ${theme.ui.panelBorder}`,
@@ -180,7 +174,7 @@ export default function HudOverlay({
         >
           <svg
             viewBox="0 0 24 24"
-            className="w-4 h-4 shrink-0"
+            className="hidden sm:block w-4 h-4 shrink-0"
             aria-hidden="true"
           >
             <polygon points="12,2 21,7 12,12 3,7" fill={theme.ui.accentBg} />
@@ -307,7 +301,7 @@ export default function HudOverlay({
         {/* Right Quick Utility Controls */}
         <div
           data-testid="hud-header-controls"
-          className="flex items-center gap-1 p-1 rounded-xl shadow-lg overflow-x-auto touch-pan-x max-w-full"
+          className="flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-xl shadow-lg overflow-x-auto touch-pan-x max-w-full"
           style={{
             backgroundColor: theme.ui.panelBg,
             border: `1.5px solid ${theme.ui.panelBorder}`,
@@ -380,6 +374,41 @@ export default function HudOverlay({
             </button>
           </div>
 
+          {/* Mode Ringan 2D / Mode 3D Quick Toggle */}
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="hud-view-mode-toggle"
+            title={
+              viewMode === 'light2d'
+                ? 'Mode Ringan (2D Datar) aktif — Klik untuk beralih ke Mode 3D'
+                : 'Mode 3D aktif — Klik untuk beralih ke Mode Ringan (2D Datar)'
+            }
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleViewMode();
+            }}
+            aria-label={
+              viewMode === 'light2d'
+                ? 'Switch to 3D View Mode'
+                : 'Switch to Lightweight 2D View Mode'
+            }
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center gap-0.5 transition-transform active:scale-95 whitespace-nowrap"
+            style={{
+              backgroundColor:
+                viewMode === 'light2d'
+                  ? theme.ui.accentSoftBg
+                  : theme.ui.buttonActiveBg,
+              color:
+                viewMode === 'light2d'
+                  ? theme.ui.textPrimary
+                  : theme.ui.buttonActiveText,
+              border: `1px solid ${theme.ui.accentBorder}`,
+            }}
+          >
+            <span>{viewMode === 'light2d' ? '⚡ 2D' : '🎲 3D'}</span>
+          </button>
+
           {/* Accessibility Font Scaling Toggle (A / A+) */}
           <button
             type="button"
@@ -410,57 +439,60 @@ export default function HudOverlay({
             {fontScale === 'large' ? 'A+' : 'A'}
           </button>
 
-          {/* Lock Board Position Toggle */}
-          <button
-            type="button"
-            tabIndex={-1}
-            data-testid="hud-lock-position"
-            title="Kunci Posisi Papan Agar Tidak Bergoyang (Shortcut: K)"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onTogglePositionLock();
-            }}
-            aria-pressed={positionLocked}
-            aria-label={
-              positionLocked
-                ? 'Unlock Board Position (Currently Locked)'
-                : 'Lock Board Position to Prevent Wobble'
-            }
-            className="shrink-0 min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center gap-0.5 transition-transform active:scale-95 whitespace-nowrap"
-            style={{
-              backgroundColor: positionLocked
-                ? theme.ui.buttonActiveBg
-                : theme.ui.buttonBg,
-              color: positionLocked
-                ? theme.ui.buttonActiveText
-                : theme.ui.buttonText,
-              border: `1px solid ${
-                positionLocked ? theme.ui.accentBorder : 'transparent'
-              }`,
-            }}
-          >
-            <span>{positionLocked ? 'Kunci ON' : 'Kunci'}</span>
-          </button>
+          {/* 3D-only Camera Lock & Preset Controls (hidden in Lightweight 2D Mode) */}
+          {viewMode === '3d' && (
+            <>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-lock-position"
+                title="Kunci Posisi Papan Agar Tidak Bergoyang (Shortcut: K)"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onTogglePositionLock();
+                }}
+                aria-pressed={positionLocked}
+                aria-label={
+                  positionLocked
+                    ? 'Unlock Board Position (Currently Locked)'
+                    : 'Lock Board Position to Prevent Wobble'
+                }
+                className="shrink-0 min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center gap-0.5 transition-transform active:scale-95 whitespace-nowrap"
+                style={{
+                  backgroundColor: positionLocked
+                    ? theme.ui.buttonActiveBg
+                    : theme.ui.buttonBg,
+                  color: positionLocked
+                    ? theme.ui.buttonActiveText
+                    : theme.ui.buttonText,
+                  border: `1px solid ${
+                    positionLocked ? theme.ui.accentBorder : 'transparent'
+                  }`,
+                }}
+              >
+                <span>{positionLocked ? 'Kunci ON' : 'Kunci'}</span>
+              </button>
 
-          {/* Camera View Preset Cycle */}
-          <button
-            type="button"
-            tabIndex={-1}
-            data-testid="hud-camera-preset"
-            title="Ganti Sudut Pandang Kamera (LURUS / ATAS / 3D)"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onCycleCamera();
-            }}
-            aria-label={`Switch Camera View (Current: ${presetLabel})`}
-            className="shrink-0 min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
-            style={{
-              backgroundColor: theme.ui.buttonBg,
-              color: theme.ui.buttonText,
-            }}
-          >
-            <span>{presetLabel}</span>
-          </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-camera-preset"
+                title="Ganti Sudut Pandang Kamera (LURUS / ATAS / 3D)"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleCamera();
+                }}
+                aria-label={`Switch Camera View (Current: ${presetLabel})`}
+                className="shrink-0 min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
+                style={{
+                  backgroundColor: theme.ui.buttonBg,
+                  color: theme.ui.buttonText,
+                }}
+              >
+                <span>{presetLabel}</span>
+              </button>
+            </>
+          )}
 
           {/* Theme Switcher */}
           <button
@@ -471,7 +503,7 @@ export default function HudOverlay({
               onCycleTheme();
             }}
             aria-label={`Switch Theme (Current: ${theme.shortLabel})`}
-            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[28px] sm:min-w-[30px] px-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[26px] sm:min-w-[30px] px-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
             style={{
               backgroundColor: theme.ui.buttonBg,
               color: theme.ui.buttonText,
@@ -500,7 +532,7 @@ export default function HudOverlay({
             }}
             aria-label={muted ? 'Unmute Audio' : 'Mute Audio'}
             aria-pressed={muted}
-            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[28px] sm:min-w-[30px] rounded-lg flex items-center justify-center transition-transform active:scale-95"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[26px] sm:min-w-[30px] rounded-lg flex items-center justify-center transition-transform active:scale-95"
             style={{
               backgroundColor: muted
                 ? theme.ui.accentSoftBg
@@ -534,18 +566,18 @@ export default function HudOverlay({
             )}
           </button>
 
-          {/* Ranking & KPI Hub */}
+          {/* Ranking & Profile Hub */}
           <button
             type="button"
             tabIndex={-1}
-            title="Login, Statistik, Target KPI & Papan Ranking (Shortcut: L)"
+            title="Login, Statistik & Papan Ranking (Shortcut: L)"
             data-testid="hud-open-hub"
             onClick={(e) => {
               e.currentTarget.blur();
               onOpenHub('ranking');
             }}
             aria-label="Open Ranking and Statistics Hub"
-            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[28px] sm:min-w-[30px] px-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[26px] sm:min-w-[30px] px-1 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
             style={{
               backgroundColor: isAuthenticated
                 ? theme.ui.accentSoftBg
@@ -570,7 +602,7 @@ export default function HudOverlay({
               <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
               <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
             </svg>
-            <span className="hidden xl:inline">Hub</span>
+            <span className="hidden xl:inline">Rank</span>
           </button>
 
           {/* Pause Game */}
@@ -582,7 +614,7 @@ export default function HudOverlay({
               onPause();
             }}
             aria-label="Pause Game"
-            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[28px] sm:min-w-[30px] rounded-lg flex items-center justify-center transition-transform active:scale-95"
+            className="shrink-0 min-h-[28px] sm:min-h-[30px] min-w-[26px] sm:min-w-[30px] rounded-lg flex items-center justify-center transition-transform active:scale-95"
             style={{
               backgroundColor: theme.ui.buttonBg,
               color: theme.ui.buttonText,
@@ -724,11 +756,7 @@ export default function HudOverlay({
                   className="font-bold"
                   style={{ color: theme.ui.textPrimary }}
                 >
-                  {mode === 'cube4'
-                    ? `L${selectedCell.y + 1}·R${selectedCell.z + 1}·C${
-                        selectedCell.x + 1
-                      }`
-                    : `R${selectedCell.z + 1}·C${selectedCell.x + 1}`}
+                  R{selectedCell.z + 1}·C{selectedCell.x + 1}
                 </span>
                 {subBoxIndex !== null && (
                   <span
@@ -798,31 +826,33 @@ export default function HudOverlay({
               </button>
             )}
 
-            <button
-              type="button"
-              tabIndex={-1}
-              data-testid="hud-align-straight"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onAlignStraightDefault();
-              }}
-              aria-label="Reset Board to Straight Eye-Level Position"
-              className="min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold shadow flex items-center gap-0.5 active:scale-95 whitespace-nowrap"
-              style={{
-                backgroundColor:
-                  cameraPreset === 'eye' && zoomPercent === 100
-                    ? theme.ui.panelBg
-                    : theme.ui.accentSoftBg,
-                color: theme.ui.textPrimary,
-                border: `1px solid ${
-                  cameraPreset === 'eye' && zoomPercent === 100
-                    ? theme.ui.panelBorder
-                    : theme.ui.accentBorder
-                }`,
-              }}
-            >
-              <span>⌖ Lurus</span>
-            </button>
+            {viewMode === '3d' && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-align-straight"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onAlignStraightDefault();
+                }}
+                aria-label="Reset Board to Straight Eye-Level Position"
+                className="min-h-[28px] sm:min-h-[30px] px-1.5 sm:px-2 py-0.5 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold shadow flex items-center gap-0.5 active:scale-95 whitespace-nowrap"
+                style={{
+                  backgroundColor:
+                    cameraPreset === 'eye' && zoomPercent === 100
+                      ? theme.ui.panelBg
+                      : theme.ui.accentSoftBg,
+                  color: theme.ui.textPrimary,
+                  border: `1px solid ${
+                    cameraPreset === 'eye' && zoomPercent === 100
+                      ? theme.ui.panelBorder
+                      : theme.ui.accentBorder
+                  }`,
+                }}
+              >
+                <span>⌖ Lurus</span>
+              </button>
+            )}
           </div>
 
           {/* Mobile Thumb-Friendly Zoom Controls */}
@@ -918,101 +948,7 @@ export default function HudOverlay({
               color: theme.ui.textPrimary,
             }}
           >
-            {/* Row 1 (Cube 4x4x4 Only): Layer Focus & Vertical Layer Spread Slider */}
-            {mode === 'cube4' && (
-              <div className="flex items-center justify-between gap-2 pb-1 border-b border-current/10">
-                <div
-                  className="flex items-center gap-1"
-                  role="group"
-                  aria-label="3D Layer Isolation"
-                >
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onSetActiveLayer(null);
-                    }}
-                    aria-pressed={activeLayer === null}
-                    className="min-h-[32px] px-2 rounded-lg text-xs font-mono font-semibold transition-colors whitespace-nowrap"
-                    style={{
-                      backgroundColor:
-                        activeLayer === null
-                          ? theme.ui.buttonActiveBg
-                          : theme.ui.buttonBg,
-                      color:
-                        activeLayer === null
-                          ? theme.ui.buttonActiveText
-                          : theme.ui.buttonText,
-                    }}
-                  >
-                    All
-                  </button>
-                  {[0, 1, 2, 3].map((layerIdx) => (
-                    <button
-                      key={layerIdx}
-                      type="button"
-                      tabIndex={-1}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        onSetActiveLayer(
-                          activeLayer === layerIdx ? null : layerIdx
-                        );
-                      }}
-                      aria-pressed={activeLayer === layerIdx}
-                      aria-label={`Isolate Layer ${layerIdx + 1}`}
-                      className="min-h-[32px] min-w-[32px] px-1.5 rounded-lg text-xs font-mono font-semibold transition-colors whitespace-nowrap"
-                      style={{
-                        backgroundColor:
-                          activeLayer === layerIdx
-                            ? theme.ui.buttonActiveBg
-                            : theme.ui.buttonBg,
-                        color:
-                          activeLayer === layerIdx
-                            ? theme.ui.buttonActiveText
-                            : theme.ui.buttonText,
-                      }}
-                    >
-                      L{layerIdx + 1}
-                    </button>
-                  ))}
-                </div>
-
-                <label className="flex items-center gap-1.5 flex-1 min-w-[110px] max-w-[210px] text-[11px] font-mono">
-                  <span
-                    className="whitespace-nowrap"
-                    style={{ color: theme.ui.textSecondary }}
-                  >
-                    Jarak
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(layerSpread * 100)}
-                    onChange={(e) =>
-                      onSetLayerSpread(Number(e.target.value) / 100)
-                    }
-                    aria-label="Vertical Layer Spread Percentage"
-                    className="kubo-slider w-full"
-                    style={{
-                      color: theme.ui.sliderThumb,
-                      backgroundColor: theme.ui.sliderTrack,
-                      borderRadius: '999px',
-                      height: '6px',
-                    }}
-                  />
-                  <span
-                    className="w-7 text-right tabular-nums"
-                    style={{ color: theme.ui.textMuted }}
-                  >
-                    {Math.round(layerSpread * 100)}%
-                  </span>
-                </label>
-              </div>
-            )}
-
-            {/* Row 2: Tactical Play Assistance Bar (Notes, Undo, Erase, Wheel, Smart Hint) */}
+            {/* Row 1: Tactical Play Assistance Bar (Notes, Undo, Erase, Wheel, Smart Hint) */}
             <div className="grid grid-cols-5 gap-1.5">
               <button
                 type="button"
@@ -1165,13 +1101,9 @@ export default function HudOverlay({
               </button>
             </div>
 
-            {/* Row 3: Ergonomic Digit Keypad with Auto-Disable when remaining === 0 */}
+            {/* Row 2: Ergonomic Digit Keypad with Auto-Disable when remaining === 0 */}
             <div
-              className={
-                mode === 'cube4'
-                  ? 'grid grid-cols-4 gap-1.5'
-                  : 'grid grid-cols-5 sm:grid-cols-9 gap-1.5'
-              }
+              className="grid grid-cols-5 sm:grid-cols-9 gap-1.5"
               role="group"
               aria-label="Number Input Keypad"
             >
@@ -1246,29 +1178,27 @@ export default function HudOverlay({
                 );
               })}
 
-              {/* 10th Slot Fast Del Button on Mobile 5x2 Grid for Monolith 9x9 */}
-              {mode === 'classic9' && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onPlaceDigit(0);
-                  }}
-                  aria-label="Quick Delete Digit"
-                  className="sm:hidden min-h-[42px] rounded-xl font-mono text-xs font-bold flex flex-col items-center justify-center transition-transform active:scale-95 shadow-sm"
-                  style={{
-                    backgroundColor: theme.ui.dangerBg,
-                    color: theme.ui.dangerText,
-                    border: `1.5px solid ${theme.ui.dangerBorder}`,
-                  }}
-                >
-                  <span>Del</span>
-                  <span className="text-[10px] opacity-80 font-normal mt-0.5">
-                    Hapus
-                  </span>
-                </button>
-              )}
+              {/* 10th Slot Fast Del Button on Mobile 5x2 Grid */}
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onPlaceDigit(0);
+                }}
+                aria-label="Quick Delete Digit"
+                className="sm:hidden min-h-[42px] rounded-xl font-mono text-xs font-bold flex flex-col items-center justify-center transition-transform active:scale-95 shadow-sm"
+                style={{
+                  backgroundColor: theme.ui.dangerBg,
+                  color: theme.ui.dangerText,
+                  border: `1.5px solid ${theme.ui.dangerBorder}`,
+                }}
+              >
+                <span>Del</span>
+                <span className="text-[10px] opacity-80 font-normal mt-0.5">
+                  Hapus
+                </span>
+              </button>
             </div>
           </div>
         )}

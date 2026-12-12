@@ -3,6 +3,7 @@
 import { onAuthStateChanged, User } from 'firebase/auth';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import CommandHubModal from '../components/CommandHubModal';
+import FlatSudokuBoard from '../components/FlatSudokuBoard';
 import FtueTutorialModal from '../components/FtueTutorialModal';
 import HudOverlay from '../components/HudOverlay';
 import RadialWheel from '../components/RadialWheel';
@@ -60,6 +61,7 @@ import {
   SavedGameState,
   SmartHintExplanation,
   UserProfileData,
+  ViewMode,
 } from '../game/types';
 import {
   auth,
@@ -80,9 +82,10 @@ const LOCAL_CAREER_STORAGE_KEY = 'kubo_local_career_v1';
 const MAX_STANDARD_MISTAKES = 3;
 
 export default function KuboGameApp() {
-  // Core Configuration & State Machine (Default: Monolith 9x9 & Medium per GDD focus)
+  // Core Configuration & State Machine (Default: Sudoku 9x9 + Mode Ringan 2D Datar)
+  const mode: GameMode = 'classic9';
   const [gameState, setGameState] = useState<GameState>('title');
-  const [mode, setMode] = useState<GameMode>('classic9');
+  const [viewMode, setViewMode] = useState<ViewMode>('light2d');
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
   const [ruleMode, setRuleMode] = useState<RuleMode>('standard');
   const [fontScale, setFontScale] = useState<FontScale>('normal');
@@ -126,8 +129,6 @@ export default function KuboGameApp() {
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('eye');
   const [positionLocked, setPositionLocked] = useState<boolean>(false);
   const [zoomPercent, setZoomPercent] = useState<number>(100);
-  const [activeLayer, setActiveLayer] = useState<number | null>(null);
-  const [layerSpread, setLayerSpread] = useState<number>(0.42);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
 
   // Local Auto-Save, FTUE Tutorial & Local KPI Analytics State
@@ -202,6 +203,7 @@ export default function KuboGameApp() {
 
   const stateRef = useRef({
     gameState,
+    viewMode,
     mode,
     difficulty,
     ruleMode,
@@ -211,6 +213,7 @@ export default function KuboGameApp() {
     dailyDateKey,
     cells,
     selectedCellId,
+    highlightedDigit,
     notesMode,
     fastInputMode,
     fastInputDigit,
@@ -223,6 +226,8 @@ export default function KuboGameApp() {
     liveScore,
     comboCount,
     maxCombo,
+    cameraPreset,
+    positionLocked,
     firebaseUser,
     userProfile,
     matches,
@@ -234,6 +239,7 @@ export default function KuboGameApp() {
   useEffect(() => {
     stateRef.current = {
       gameState,
+      viewMode,
       mode,
       difficulty,
       ruleMode,
@@ -243,6 +249,7 @@ export default function KuboGameApp() {
       dailyDateKey,
       cells,
       selectedCellId,
+      highlightedDigit,
       notesMode,
       fastInputMode,
       fastInputDigit,
@@ -255,6 +262,8 @@ export default function KuboGameApp() {
       liveScore,
       comboCount,
       maxCombo,
+      cameraPreset,
+      positionLocked,
       firebaseUser,
       userProfile,
       matches,
@@ -264,6 +273,7 @@ export default function KuboGameApp() {
     };
   }, [
     gameState,
+    viewMode,
     mode,
     difficulty,
     ruleMode,
@@ -273,6 +283,7 @@ export default function KuboGameApp() {
     dailyDateKey,
     cells,
     selectedCellId,
+    highlightedDigit,
     notesMode,
     fastInputMode,
     fastInputDigit,
@@ -285,6 +296,8 @@ export default function KuboGameApp() {
     liveScore,
     comboCount,
     maxCombo,
+    cameraPreset,
+    positionLocked,
     firebaseUser,
     userProfile,
     matches,
@@ -409,64 +422,8 @@ export default function KuboGameApp() {
     };
   }, []);
 
-  // Mount Three.js WebGLRenderer once inside stable ref container
+  // Hydrate persisted preferences (theme, viewMode, sound mute, saved 9x9 game, daily dates)
   useEffect(() => {
-    const container = canvasMountRef.current;
-    if (!container) return;
-
-    const manager = new SudokuSceneManager(container, {
-      onSelectCell: (cellId: string) => {
-        setSelectedCellId(cellId);
-        const st = stateRef.current;
-        const tappedCell = st.cells.find((c) => c.id === cellId);
-
-        // If Fast Input Mode is active and a digit is locked, immediately place/note it on the tapped editable cell
-        if (
-          st.gameState === 'playing' &&
-          st.fastInputMode &&
-          st.fastInputDigit > 0 &&
-          tappedCell &&
-          !tappedCell.given
-        ) {
-          handlePlaceDigitRef.current(st.fastInputDigit, cellId);
-          return;
-        }
-
-        if (tappedCell && tappedCell.value > 0) {
-          setHighlightedDigit(tappedCell.value);
-        }
-        setWheelState((prev) => (prev.open ? { ...prev, open: false } : prev));
-        soundEngine.playSelect();
-        triggerHaptic(8);
-      },
-      onOpenRadialWheel: (cellId: string, screenX: number, screenY: number) => {
-        setSelectedCellId(cellId);
-        const tappedCell = stateRef.current.cells.find((c) => c.id === cellId);
-        if (tappedCell && tappedCell.value > 0) {
-          setHighlightedDigit(tappedCell.value);
-        }
-        setWheelState({ open: true, screenX, screenY });
-        soundEngine.playSelect();
-        triggerHaptic([12, 25, 12]);
-      },
-      onZoomChange: (pct: number) => {
-        setZoomPercent(pct);
-      },
-    });
-
-    sceneManagerRef.current = manager;
-
-    // Load initial board into 3D scene
-    if (stateRef.current.cells.length > 0) {
-      manager.setTheme(stateRef.current.themeId);
-      manager.loadPuzzle(
-        stateRef.current.mode,
-        stateRef.current.cells,
-        stateRef.current.selectedCellId
-      );
-      manager.setTitleShowcase(stateRef.current.gameState === 'title');
-    }
-
     const initFrame = window.requestAnimationFrame(() => {
       const savedTheme = window.localStorage.getItem(
         'kubo_theme'
@@ -474,26 +431,121 @@ export default function KuboGameApp() {
       if (savedTheme && THEMES[savedTheme]) {
         setThemeId(savedTheme);
         soundEngine.setTheme(savedTheme);
-        manager.setTheme(savedTheme);
       }
+
+      const savedViewMode = window.localStorage.getItem(
+        'kubo_view_mode'
+      ) as ViewMode | null;
+      if (savedViewMode === 'light2d' || savedViewMode === '3d') {
+        setViewMode(savedViewMode);
+      }
+
       setMuted(soundEngine.isMuted());
       setKpiState(loadLocalKpiState());
-      setSavedGame(loadActiveGameState());
+      const loadedSave = loadActiveGameState();
+      if (
+        loadedSave &&
+        loadedSave.mode === 'classic9' &&
+        loadedSave.cells.length === 81
+      ) {
+        setSavedGame(loadedSave);
+      } else {
+        setSavedGame(null);
+      }
 
       const params = new URLSearchParams(window.location.search);
       if (params.get('autostart') === '1') {
         setGameState('playing');
         document.body.dataset.state = 'playing';
-        manager.setTitleShowcase(false);
       }
     });
 
+    return () => window.cancelAnimationFrame(initFrame);
+  }, []);
+
+  // Unified cell selection handler shared by both Mode Ringan (2D) and Mode 3D
+  const handleSelectCell = useCallback((cellId: string) => {
+    setSelectedCellId(cellId);
+    const st = stateRef.current;
+    const tappedCell = st.cells.find((c) => c.id === cellId);
+
+    // If Fast Input Mode is active and a digit is locked, immediately place/note it on the tapped editable cell
+    if (
+      st.gameState === 'playing' &&
+      st.fastInputMode &&
+      st.fastInputDigit > 0 &&
+      tappedCell &&
+      !tappedCell.given
+    ) {
+      handlePlaceDigitRef.current(st.fastInputDigit, cellId);
+      return;
+    }
+
+    if (tappedCell && tappedCell.value > 0) {
+      setHighlightedDigit(tappedCell.value);
+    }
+    setWheelState((prev) => (prev.open ? { ...prev, open: false } : prev));
+    soundEngine.playSelect();
+    triggerHaptic(8);
+  }, []);
+
+  const handleOpenRadialWheel = useCallback(
+    (cellId: string, screenX: number, screenY: number) => {
+      setSelectedCellId(cellId);
+      const tappedCell = stateRef.current.cells.find((c) => c.id === cellId);
+      if (tappedCell && tappedCell.value > 0) {
+        setHighlightedDigit(tappedCell.value);
+      }
+      setWheelState({ open: true, screenX, screenY });
+      soundEngine.playSelect();
+      triggerHaptic([12, 25, 12]);
+    },
+    []
+  );
+
+  // Lazy-mount Three.js WebGLRenderer ONLY when viewMode === '3d'; zero WebGL overhead in Mode Ringan 2D
+  useEffect(() => {
+    if (viewMode !== '3d') {
+      if (sceneManagerRef.current) {
+        sceneManagerRef.current.dispose();
+        sceneManagerRef.current = null;
+      }
+      return;
+    }
+
+    const container = canvasMountRef.current;
+    if (!container) return;
+
+    const manager = new SudokuSceneManager(container, {
+      onSelectCell: handleSelectCell,
+      onOpenRadialWheel: handleOpenRadialWheel,
+      onZoomChange: (pct: number) => {
+        setZoomPercent(pct);
+      },
+    });
+
+    sceneManagerRef.current = manager;
+
+    const st = stateRef.current;
+    if (st.cells.length > 0) {
+      manager.setTheme(st.themeId);
+      manager.setFontScale(st.fontScale);
+      manager.setPositionLocked(st.positionLocked);
+      manager.setCameraPreset(st.cameraPreset, true);
+      manager.loadPuzzle(
+        'classic9',
+        st.cells,
+        st.selectedCellId,
+        st.highlightedDigit
+      );
+      manager.setTitleShowcase(st.gameState === 'title');
+    }
+
     return () => {
-      window.cancelAnimationFrame(initFrame);
       manager.dispose();
       sceneManagerRef.current = null;
     };
-  }, []);
+  }, [viewMode, handleSelectCell, handleOpenRadialWheel]);
 
   // Synchronize puzzle cell updates with 3D scene
   useEffect(() => {
@@ -511,10 +563,9 @@ export default function KuboGameApp() {
     return () => window.clearInterval(interval);
   }, [gameState, hubOpen, tutorialOpen]);
 
-  // Helper: Start or Restart a Puzzle (Standard or Seeded Daily Challenge)
+  // Helper: Start or Restart a Sudoku 9x9 Puzzle (Standard or Seeded Daily Challenge)
   const startNewGame = useCallback(
     (
-      targetMode: GameMode,
       targetDiff: Difficulty,
       options?: {
         isDaily?: boolean;
@@ -539,13 +590,12 @@ export default function KuboGameApp() {
         typeof options?.seed === 'number'
           ? createSeededRng(options.seed)
           : undefined;
-      const puzzle = generatePuzzle(targetMode, targetDiff, rng);
+      const puzzle = generatePuzzle('classic9', targetDiff, rng);
       const firstEditable =
         puzzle.cells.find((c) => !c.given)?.id || puzzle.cells[0].id;
       const firstGivenDigit =
         puzzle.cells.find((c) => c.value > 0)?.value || 1;
 
-      setMode(targetMode);
       setDifficulty(targetDiff);
       setIsDailyChallenge(Boolean(options?.isDaily));
       setDailyDateKey(options?.dateKey || 'standard');
@@ -564,7 +614,6 @@ export default function KuboGameApp() {
       setLiveScore(0);
       setComboCount(0);
       setMaxCombo(0);
-      setActiveLayer(null);
       setCameraPreset('eye');
       setZoomPercent(100);
       setWheelState({ open: false, screenX: 0, screenY: 0 });
@@ -576,7 +625,7 @@ export default function KuboGameApp() {
 
       logKpiEvent('puzzle_start', {
         difficulty: targetDiff,
-        mode: targetMode,
+        mode: 'classic9',
         ruleMode: activeRule,
         is_daily: Boolean(options?.isDaily),
         generation_ms: puzzle.generationMs || 8,
@@ -594,7 +643,7 @@ export default function KuboGameApp() {
         manager.setCameraPreset('eye', true);
         manager.resetZoom();
         manager.loadPuzzle(
-          targetMode,
+          'classic9',
           puzzle.cells,
           firstEditable,
           firstGivenDigit
@@ -607,14 +656,14 @@ export default function KuboGameApp() {
     [logKpiEvent]
   );
 
-  // Resume an Auto-Saved Game from Title Screen
+  // Resume an Auto-Saved 9x9 Game from Title Screen
   const handleResumeSavedGame = useCallback(() => {
     const saved = loadActiveGameState();
-    if (!saved || saved.cells.length === 0) return;
+    if (!saved || saved.mode !== 'classic9' || saved.cells.length !== 81) return;
 
     const singleInfo = getSingleRemainingDigitCompletion(
       saved.cells,
-      saved.mode
+      'classic9'
     );
     const resumeHighlight =
       singleInfo?.digit ||
@@ -622,7 +671,6 @@ export default function KuboGameApp() {
       saved.cells.find((c) => c.value > 0)?.value ||
       1;
 
-    setMode(saved.mode);
     setDifficulty(saved.difficulty);
     setRuleMode(saved.ruleMode);
     setCells(saved.cells);
@@ -649,7 +697,7 @@ export default function KuboGameApp() {
       manager.setCameraPreset('eye', true);
       manager.resetZoom();
       manager.loadPuzzle(
-        saved.mode,
+        'classic9',
         saved.cells,
         saved.selectedCellId || saved.cells[0].id,
         resumeHighlight
@@ -819,33 +867,66 @@ export default function KuboGameApp() {
     handleSelectTheme(nextId);
   }, [handleSelectTheme]);
 
-  // Board Zoom In / Out / Reset Handlers
+  // Switch between Mode Ringan (2D Datar + Sound) and Mode 3D
+  const handleSelectViewMode = useCallback((nextView: ViewMode) => {
+    setViewMode(nextView);
+    setZoomPercent(100);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('kubo_view_mode', nextView);
+    }
+    soundEngine.playSelect();
+    triggerHaptic(10);
+  }, []);
+
+  const handleToggleViewMode = useCallback(() => {
+    const nextView: ViewMode =
+      stateRef.current.viewMode === 'light2d' ? '3d' : 'light2d';
+    handleSelectViewMode(nextView);
+  }, [handleSelectViewMode]);
+
+  // Board Zoom In / Out / Reset Handlers (Works in both Mode Ringan 2D and Mode 3D)
   const handleZoomIn = useCallback(() => {
-    const pct = sceneManagerRef.current?.zoomByStep(0.15);
-    if (typeof pct === 'number') setZoomPercent(pct);
+    if (stateRef.current.viewMode === 'light2d') {
+      setZoomPercent((prev) => Math.min(135, prev + 10));
+    } else {
+      const pct = sceneManagerRef.current?.zoomByStep(0.15);
+      if (typeof pct === 'number') setZoomPercent(pct);
+    }
     soundEngine.playSelect();
     triggerHaptic(6);
   }, []);
 
   const handleZoomOut = useCallback(() => {
-    const pct = sceneManagerRef.current?.zoomByStep(-0.15);
-    if (typeof pct === 'number') setZoomPercent(pct);
+    if (stateRef.current.viewMode === 'light2d') {
+      setZoomPercent((prev) => Math.max(70, prev - 10));
+    } else {
+      const pct = sceneManagerRef.current?.zoomByStep(-0.15);
+      if (typeof pct === 'number') setZoomPercent(pct);
+    }
     soundEngine.playSelect();
     triggerHaptic(6);
   }, []);
 
   const handleResetZoom = useCallback(() => {
-    const pct = sceneManagerRef.current?.resetZoom();
-    if (typeof pct === 'number') setZoomPercent(pct);
+    if (stateRef.current.viewMode === 'light2d') {
+      setZoomPercent(100);
+    } else {
+      const pct = sceneManagerRef.current?.resetZoom();
+      if (typeof pct === 'number') setZoomPercent(pct);
+    }
     soundEngine.playSelect();
     triggerHaptic(10);
   }, []);
 
   const handleAlignStraightDefault = useCallback(() => {
-    setCameraPreset('eye');
-    sceneManagerRef.current?.setCameraPreset('eye', false);
-    const pct = sceneManagerRef.current?.resetZoom();
-    if (typeof pct === 'number') setZoomPercent(pct);
+    if (stateRef.current.viewMode === 'light2d') {
+      setZoomPercent(100);
+    } else {
+      setCameraPreset('eye');
+      sceneManagerRef.current?.setCameraPreset('eye', false);
+      const pct = sceneManagerRef.current?.resetZoom();
+      if (typeof pct === 'number') setZoomPercent(pct);
+    }
     soundEngine.playSelect();
     triggerHaptic(10);
   }, []);
@@ -1411,10 +1492,26 @@ export default function KuboGameApp() {
   const handleOpenWheelFromDock = useCallback(() => {
     const selId = stateRef.current.selectedCellId;
     if (!selId) return;
-    const coords = sceneManagerRef.current?.getTileScreenCoords(selId) || {
-      x: typeof window !== 'undefined' ? window.innerWidth / 2 : 200,
-      y: typeof window !== 'undefined' ? window.innerHeight * 0.42 : 320,
-    };
+
+    let coords = sceneManagerRef.current?.getTileScreenCoords(selId) || null;
+    if (!coords && typeof document !== 'undefined') {
+      const btn = document.querySelector<HTMLElement>(
+        `[data-cell-id="${selId}"]`
+      );
+      if (btn) {
+        const rect = btn.getBoundingClientRect();
+        coords = {
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        };
+      }
+    }
+    if (!coords) {
+      coords = {
+        x: typeof window !== 'undefined' ? window.innerWidth / 2 : 200,
+        y: typeof window !== 'undefined' ? window.innerHeight * 0.42 : 320,
+      };
+    }
     setWheelState({ open: true, screenX: coords.x, screenY: coords.y });
     soundEngine.playSelect();
   }, []);
@@ -1489,7 +1586,7 @@ export default function KuboGameApp() {
       ) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          startNewGame(st.mode, st.difficulty);
+          startNewGame(st.difficulty);
         }
         return;
       }
@@ -1561,9 +1658,9 @@ export default function KuboGameApp() {
         st.cells.find((c) => c.id === st.selectedCellId) || st.cells[0];
       if (!currentCell) return;
 
-      const gridMax = st.mode === 'cube4' ? 4 : 9;
+      const gridMax = 9;
       let nx = currentCell.x;
-      let ny = currentCell.y;
+      const ny = currentCell.y;
       let nz = currentCell.z;
       let moved = false;
 
@@ -1578,12 +1675,6 @@ export default function KuboGameApp() {
         moved = true;
       } else if (e.key === 'ArrowUp' || e.key.toLowerCase() === 'w') {
         nz = (nz - 1 + gridMax) % gridMax;
-        moved = true;
-      } else if (st.mode === 'cube4' && e.key.toLowerCase() === 'e') {
-        ny = (ny + 1) % 4;
-        moved = true;
-      } else if (st.mode === 'cube4' && e.key.toLowerCase() === 'q') {
-        ny = (ny - 1 + 4) % 4;
         moved = true;
       }
 
@@ -1624,36 +1715,76 @@ export default function KuboGameApp() {
       ? getSingleRemainingDigitCompletion(cells, mode)
       : null;
 
-  const canvasTopInset = gameState === 'title' ? '0px' : '54px';
+  const canvasTopInset = gameState === 'title' ? '0px' : '50px';
   const canvasBottomInset =
     gameState === 'title'
       ? '0px'
       : dockCollapsed
       ? '42px'
-      : mode === 'cube4'
-      ? '192px'
-      : '198px';
+      : '188px';
 
   return (
     <main
       className="relative w-screen h-dvh overflow-hidden select-none"
       style={{ backgroundColor: activeTheme.ui.shellBg }}
+      data-view-mode={viewMode}
     >
-      {/* Isolated WebGL Container */}
-      <div
-        ref={canvasMountRef}
-        className="absolute left-0 right-0 z-0 overflow-hidden"
-        style={{
-          top: canvasTopInset,
-          bottom: canvasBottomInset,
-        }}
-        aria-label="KUBO 3D Interactive Sudoku Viewport"
-      />
+      {/* Active Playfield: Mode Ringan (2D Datar + Sound) by default, or Lazy-Mounted 3D Canvas */}
+      {viewMode === '3d' ? (
+        <div
+          ref={canvasMountRef}
+          className="absolute left-0 right-0 z-0 overflow-hidden"
+          style={{
+            top: canvasTopInset,
+            bottom: canvasBottomInset,
+          }}
+          aria-label="KUBO 3D Interactive Sudoku Viewport"
+        />
+      ) : (
+        <div
+          className="absolute left-0 right-0 z-0 overflow-hidden flex items-center justify-center"
+          style={{
+            top: canvasTopInset,
+            bottom: canvasBottomInset,
+          }}
+        >
+          {gameState === 'title' ? (
+            <div className="hidden lg:flex w-full max-w-6xl mx-auto justify-end pr-6 opacity-45 pointer-events-none">
+              <div className="w-[460px] h-[460px]">
+                <FlatSudokuBoard
+                  cells={cells}
+                  selectedCellId={null}
+                  highlightedDigit={0}
+                  fontScale={fontScale}
+                  zoomPercent={100}
+                  dockCollapsed={true}
+                  theme={activeTheme}
+                  interactive={false}
+                  onSelectCell={() => {}}
+                />
+              </div>
+            </div>
+          ) : (
+            <FlatSudokuBoard
+              cells={cells}
+              selectedCellId={selectedCellId}
+              highlightedDigit={highlightedDigit}
+              fontScale={fontScale}
+              zoomPercent={zoomPercent}
+              dockCollapsed={dockCollapsed}
+              theme={activeTheme}
+              interactive={gameState === 'playing'}
+              onSelectCell={handleSelectCell}
+              onOpenRadialWheel={handleOpenRadialWheel}
+            />
+          )}
+        </div>
+      )}
 
       {/* 1. TITLE SCREEN OVERLAY */}
       {gameState === 'title' && (
         <TitleScreen
-          mode={mode}
+          viewMode={viewMode}
           difficulty={difficulty}
           ruleMode={ruleMode}
           themeId={themeId}
@@ -1661,24 +1792,7 @@ export default function KuboGameApp() {
           isAuthenticated={Boolean(firebaseUser)}
           profile={userProfile}
           savedGame={savedGame}
-          onSelectMode={(newMode) => {
-            setMode(newMode);
-            const preview = generatePuzzle(newMode, difficulty);
-            const firstId =
-              preview.cells.find((c) => !c.given)?.id || preview.cells[0].id;
-            setCells(preview.cells);
-            setSelectedCellId(firstId);
-            setHighlightedDigit(
-              preview.cells.find((c) => c.value > 0)?.value || 1
-            );
-            sceneManagerRef.current?.loadPuzzle(
-              newMode,
-              preview.cells,
-              firstId
-            );
-            sceneManagerRef.current?.setTitleShowcase(true);
-            soundEngine.playSelect();
-          }}
+          onSelectViewMode={handleSelectViewMode}
           onSelectDifficulty={(newDiff) => {
             setDifficulty(newDiff);
             soundEngine.playSelect();
@@ -1688,11 +1802,11 @@ export default function KuboGameApp() {
             soundEngine.playSelect();
           }}
           onSelectTheme={handleSelectTheme}
-          onStartGame={() => startNewGame(mode, difficulty)}
+          onStartGame={() => startNewGame(difficulty)}
           onResumeSavedGame={handleResumeSavedGame}
           onOpenTutorial={handleOpenTutorial}
-          onStartDailyChallenge={(dMode, dDiff, seed, dateKey) =>
-            startNewGame(dMode, dDiff, {
+          onStartDailyChallenge={(dDiff, seed, dateKey) =>
+            startNewGame(dDiff, {
               isDaily: true,
               seed,
               dateKey,
@@ -1705,7 +1819,7 @@ export default function KuboGameApp() {
       {/* 2. PLAYING HUD OVERLAY */}
       {gameState !== 'title' && (
         <HudOverlay
-          mode={mode}
+          viewMode={viewMode}
           difficulty={difficulty}
           ruleMode={ruleMode}
           fontScale={fontScale}
@@ -1727,13 +1841,12 @@ export default function KuboGameApp() {
           cameraPreset={cameraPreset}
           positionLocked={positionLocked}
           zoomPercent={zoomPercent}
-          activeLayer={activeLayer}
-          layerSpread={layerSpread}
           dockCollapsed={dockCollapsed}
           remainingCounts={remainingCounts}
           singleRemainingDigit={singleRemainingDigit}
           isDailyChallenge={isDailyChallenge}
           isAuthenticated={Boolean(firebaseUser)}
+          onToggleViewMode={handleToggleViewMode}
           onPlaceDigit={(digit) => handlePlaceDigit(digit)}
           onAutoFinishSingleDigit={handleAutoFinishSingleDigit}
           onHighlightDigit={(digit) => {
@@ -1789,15 +1902,6 @@ export default function KuboGameApp() {
           }}
           onPause={handlePause}
           onOpenHub={handleOpenHub}
-          onSetActiveLayer={(layer) => {
-            setActiveLayer(layer);
-            sceneManagerRef.current?.setActiveLayer(layer);
-            soundEngine.playSelect();
-          }}
-          onSetLayerSpread={(spread) => {
-            setLayerSpread(spread);
-            sceneManagerRef.current?.setLayerSpread(spread);
-          }}
           onToggleDockCollapsed={() => {
             setDockCollapsed((prev) => {
               const next = !prev;
@@ -1809,7 +1913,7 @@ export default function KuboGameApp() {
         />
       )}
 
-      {/* 3. 3D-PROJECTED RADIAL NUMBER WHEEL */}
+      {/* 3. PROJECTED RADIAL NUMBER WHEEL */}
       <RadialWheel
         open={wheelState.open && gameState === 'playing' && !hubOpen}
         screenX={wheelState.screenX}
@@ -1830,26 +1934,33 @@ export default function KuboGameApp() {
       {/* 4. PAUSE, 3-STRIKE FAILED & VICTORY STATUS MODAL */}
       <StatusModal
         gameState={gameState}
+        viewMode={viewMode}
         ruleMode={ruleMode}
         themeId={themeId}
         theme={activeTheme}
-        mode={mode}
         snapshot={runSnapshot}
         profile={userProfile}
         isAuthenticated={Boolean(firebaseUser)}
         onSelectTheme={handleSelectTheme}
+        onToggleViewMode={handleToggleViewMode}
         onResume={() => {
           setGameState('playing');
           document.body.dataset.state = 'playing';
           soundEngine.playSelect();
         }}
-        onRestart={() => startNewGame(mode, difficulty)}
+        onRestart={() => startNewGame(difficulty)}
         onSwitchToZenAndRestart={() =>
-          startNewGame(mode, difficulty, { overrideRuleMode: 'zen' })
+          startNewGame(difficulty, { overrideRuleMode: 'zen' })
         }
-        onSwitchMode={(nextMode) => startNewGame(nextMode, difficulty)}
         onReturnToTitle={() => {
-          setSavedGame(loadActiveGameState());
+          const loadedSave = loadActiveGameState();
+          setSavedGame(
+            loadedSave &&
+              loadedSave.mode === 'classic9' &&
+              loadedSave.cells.length === 81
+              ? loadedSave
+              : null
+          );
           setGameState('title');
           document.body.dataset.state = 'title';
           sceneManagerRef.current?.setTitleShowcase(true);
@@ -1860,13 +1971,13 @@ export default function KuboGameApp() {
           logKpiEvent('rating_submitted', {
             stars,
             difficulty,
-            mode,
+            mode: 'classic9',
           });
           soundEngine.playVictory();
         }}
       />
 
-      {/* 5. ARCHITECT HUB MODAL: LOGIN, PROFILE, MONTHLY DAILY CALENDAR, TARGET KPI, STATS, GLOBAL RANKING, ACHIEVEMENTS */}
+      {/* 5. HUB MODAL: LOGIN, PROFILE, MONTHLY DAILY CALENDAR, STATS, GLOBAL RANKING, ACHIEVEMENTS */}
       <CommandHubModal
         open={hubOpen}
         activeTab={hubTab}
@@ -1879,7 +1990,7 @@ export default function KuboGameApp() {
         matches={matches}
         cloudLeaderboard={cloudLeaderboard}
         localLeaderboard={localLeaderboard}
-        kpiState={kpiState}
+        completedDailyDates={kpiState.dailyCompletedDates}
         onClose={() => setHubOpen(false)}
         onChangeTab={(tab) => {
           setHubTab(tab);
@@ -1889,9 +2000,8 @@ export default function KuboGameApp() {
         onSignOut={handleSignOut}
         onUpdateDisplayName={handleUpdateDisplayName}
         onResetStatistics={handleResetStatistics}
-        onOpenTutorial={handleOpenTutorial}
-        onStartDailyChallenge={(dMode, dDiff, seed, dateKey) =>
-          startNewGame(dMode, dDiff, {
+        onStartDailyChallenge={(dDiff, seed, dateKey) =>
+          startNewGame(dDiff, {
             isDaily: true,
             seed,
             dateKey,

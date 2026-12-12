@@ -18,9 +18,11 @@ export type RuleMode = 'standard' | 'zen';
 
 export type FontScale = 'normal' | 'large';
 
+export type ViewMode = 'light2d' | '3d';
+
 export type CameraPreset = 'eye' | 'top' | 'iso';
 
-export type HubTab = 'profile' | 'stats' | 'ranking' | 'achievements' | 'kpi';
+export type HubTab = 'profile' | 'stats' | 'ranking' | 'achievements';
 
 export interface DifficultySpec {
   id: Difficulty;

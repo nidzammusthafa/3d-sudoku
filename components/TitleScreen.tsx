@@ -10,17 +10,17 @@ import { GDD_DIFFICULTIES, getDifficultySpec } from '../game/sudokuEngine';
 import { THEMES, THEME_ORDER, ThemeConfig } from '../game/themes';
 import {
   Difficulty,
-  GameMode,
   GameThemeId,
   HubTab,
   RuleMode,
   SavedGameState,
   UserProfileData,
+  ViewMode,
 } from '../game/types';
 import { formatDuration } from './HudOverlay';
 
 interface TitleScreenProps {
-  mode: GameMode;
+  viewMode: ViewMode;
   difficulty: Difficulty;
   ruleMode: RuleMode;
   themeId: GameThemeId;
@@ -28,7 +28,7 @@ interface TitleScreenProps {
   isAuthenticated: boolean;
   profile: UserProfileData;
   savedGame: SavedGameState | null;
-  onSelectMode: (mode: GameMode) => void;
+  onSelectViewMode: (vm: ViewMode) => void;
   onSelectDifficulty: (diff: Difficulty) => void;
   onToggleRuleMode: () => void;
   onSelectTheme: (themeId: GameThemeId) => void;
@@ -36,7 +36,6 @@ interface TitleScreenProps {
   onResumeSavedGame: () => void;
   onOpenTutorial: () => void;
   onStartDailyChallenge: (
-    mode: GameMode,
     difficulty: Difficulty,
     seed: number,
     dateKey: string
@@ -45,7 +44,7 @@ interface TitleScreenProps {
 }
 
 export default function TitleScreen({
-  mode,
+  viewMode,
   difficulty,
   ruleMode,
   themeId,
@@ -53,7 +52,7 @@ export default function TitleScreen({
   isAuthenticated,
   profile,
   savedGame,
-  onSelectMode,
+  onSelectViewMode,
   onSelectDifficulty,
   onToggleRuleMode,
   onSelectTheme,
@@ -69,10 +68,14 @@ export default function TitleScreen({
   const scheduledDailySpec = getDifficultySpec(scheduledDailyDiff);
   const activeDiffSpec = getDifficultySpec(difficulty);
 
-  const savedFilledCount = savedGame
-    ? savedGame.cells.filter((c) => c.value > 0 && !c.conflict).length
+  const validSavedGame =
+    savedGame && savedGame.mode === 'classic9' && savedGame.cells.length === 81
+      ? savedGame
+      : null;
+
+  const savedFilledCount = validSavedGame
+    ? validSavedGame.cells.filter((c) => c.value > 0 && !c.conflict).length
     : 0;
-  const savedTotalCount = savedGame ? savedGame.cells.length : 81;
 
   return (
     <div
@@ -82,7 +85,7 @@ export default function TitleScreen({
         paddingBottom: 'max(0.6rem, env(safe-area-inset-bottom))',
       }}
     >
-      {/* Top Header: Theme Acoustic Badge + Quick Profile / Stats / KPI / Ranking Bar */}
+      {/* Top Header: Theme Acoustic Badge + Quick Profile / Tutorial / Stats / Ranking Bar */}
       <div className="flex items-center justify-between gap-2 w-full max-w-6xl mx-auto">
         <div
           className="hidden md:flex items-center gap-2 text-xs font-mono tracking-wider uppercase px-3 py-2 rounded-xl"
@@ -95,7 +98,6 @@ export default function TitleScreen({
           <span>{theme.badgeText}</span>
         </div>
 
-        {/* Interactive Player Profile, Tutorial, Stats, Target KPI & Global Ranking Quick Bar */}
         <div className="pointer-events-auto flex items-center gap-1.5 ml-auto w-full md:w-auto justify-between md:justify-end flex-wrap">
           <button
             type="button"
@@ -138,20 +140,6 @@ export default function TitleScreen({
 
             <button
               type="button"
-              data-testid="title-open-kpi"
-              onClick={() => onOpenHub('kpi')}
-              className="min-h-[38px] sm:min-h-[40px] px-2.5 py-1 rounded-xl text-xs font-bold flex items-center gap-1 shadow-lg transition-transform active:scale-95 whitespace-nowrap"
-              style={{
-                backgroundColor: theme.ui.accentSoftBg,
-                color: theme.ui.textPrimary,
-                border: `1.5px solid ${theme.ui.accentBorder}`,
-              }}
-            >
-              <span>📈 Target KPI</span>
-            </button>
-
-            <button
-              type="button"
               data-testid="title-open-stats"
               onClick={() => onOpenHub('stats')}
               className="min-h-[38px] sm:min-h-[40px] px-2.5 py-1 rounded-xl text-xs font-bold flex items-center gap-1 shadow-lg transition-transform active:scale-95 whitespace-nowrap"
@@ -179,9 +167,9 @@ export default function TitleScreen({
               onClick={() => onOpenHub('ranking')}
               className="min-h-[38px] sm:min-h-[40px] px-2.5 py-1 rounded-xl text-xs font-bold flex items-center gap-1 shadow-lg transition-transform active:scale-95 whitespace-nowrap"
               style={{
-                backgroundColor: theme.ui.panelBg,
+                backgroundColor: theme.ui.accentSoftBg,
                 color: theme.ui.textPrimary,
-                border: `1.5px solid ${theme.ui.panelBorder}`,
+                border: `1.5px solid ${theme.ui.accentBorder}`,
               }}
             >
               <span>🏆 Ranking</span>
@@ -190,7 +178,7 @@ export default function TitleScreen({
         </div>
       </div>
 
-      {/* Main Asymmetric Left Control Card */}
+      {/* Main Control Card */}
       <div className="w-full max-w-6xl mx-auto mt-auto lg:my-auto flex flex-col lg:flex-row items-center lg:items-end justify-between gap-3 sm:gap-5">
         <div
           className="w-full max-w-md rounded-2xl p-3.5 sm:p-5 shadow-2xl pointer-events-auto"
@@ -200,7 +188,7 @@ export default function TitleScreen({
             color: theme.ui.textPrimary,
           }}
         >
-          {/* Bespoke Inline SVG Architectural 3D Title Lockup */}
+          {/* Title Lockup */}
           <div className="flex items-center justify-between gap-3 mb-2">
             <div className="flex items-center gap-2.5">
               <svg
@@ -208,23 +196,56 @@ export default function TitleScreen({
                 className="w-9 h-9 sm:w-11 sm:h-11 shrink-0"
                 aria-hidden="true"
               >
-                <polygon
-                  points="32,6 56,19 32,32 8,19"
-                  fill={theme.ui.accentBg}
-                />
-                <polygon
-                  points="8,19 32,32 32,58 8,45"
+                <rect
+                  x="6"
+                  y="6"
+                  width="52"
+                  height="52"
+                  rx="12"
                   fill={theme.ui.buttonBg}
                   stroke={theme.ui.accentBorder}
+                  strokeWidth="2.5"
+                />
+                <line
+                  x1="24"
+                  y1="10"
+                  x2="24"
+                  y2="54"
+                  stroke={theme.ui.accentBg}
                   strokeWidth="2"
                 />
-                <polygon
-                  points="56,19 32,32 32,58 56,45"
-                  fill={theme.ui.panelBgSolid}
-                  stroke={theme.ui.accentBorder}
+                <line
+                  x1="40"
+                  y1="10"
+                  x2="40"
+                  y2="54"
+                  stroke={theme.ui.accentBg}
                   strokeWidth="2"
                 />
-                <circle cx="32" cy="19" r="3" fill={theme.ui.textPrimary} />
+                <line
+                  x1="10"
+                  y1="24"
+                  x2="54"
+                  y2="24"
+                  stroke={theme.ui.accentBg}
+                  strokeWidth="2"
+                />
+                <line
+                  x1="10"
+                  y1="40"
+                  x2="54"
+                  y2="40"
+                  stroke={theme.ui.accentBg}
+                  strokeWidth="2"
+                />
+                <rect
+                  x="25"
+                  y="25"
+                  width="14"
+                  height="14"
+                  rx="2"
+                  fill={theme.ui.accentBg}
+                />
               </svg>
 
               <div>
@@ -235,7 +256,7 @@ export default function TitleScreen({
                   className="text-[11px] font-medium mt-0.5"
                   style={{ color: theme.ui.textSecondary }}
                 >
-                  Architectural 3D Spatial Sudoku · 180° Symmetric
+                  Sudoku 9×9 · Ringan, Luas & Elegan
                 </p>
               </div>
             </div>
@@ -264,14 +285,14 @@ export default function TitleScreen({
             </button>
           </div>
 
-          {/* 1. Spatial Structure Mode Selector (Default: Monolith 9x9 per GDD focus) */}
+          {/* 1. View Mode Selector (Default: Mode Ringan 2D Datar + Sound, Optional 3D) */}
           <div className="mt-2">
             <div className="flex items-center justify-between mb-1">
               <span
                 className="text-[10px] font-semibold uppercase tracking-wider"
                 style={{ color: theme.ui.textMuted }}
               >
-                Mode Papan & Aturan Kesalahan
+                Mode Tampilan & Aturan
               </span>
               <button
                 type="button"
@@ -295,72 +316,74 @@ export default function TitleScreen({
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => onSelectMode('classic9')}
-                aria-pressed={mode === 'classic9'}
+                data-testid="title-view-light2d"
+                onClick={() => onSelectViewMode('light2d')}
+                aria-pressed={viewMode === 'light2d'}
                 className="min-h-[42px] px-2.5 py-1 rounded-xl text-left transition-transform active:scale-95 flex flex-col justify-center"
                 style={{
                   backgroundColor:
-                    mode === 'classic9'
+                    viewMode === 'light2d'
                       ? theme.ui.buttonActiveBg
                       : theme.ui.buttonBg,
                   color:
-                    mode === 'classic9'
+                    viewMode === 'light2d'
                       ? theme.ui.buttonActiveText
                       : theme.ui.buttonText,
                   border: `1.5px solid ${
-                    mode === 'classic9'
+                    viewMode === 'light2d'
                       ? theme.ui.accentBorder
                       : theme.ui.panelBorder
                   }`,
                 }}
               >
                 <span className="text-xs font-bold whitespace-nowrap">
-                  Monolith 9×9 (GDD)
+                  ⚡ Mode Ringan (2D)
                 </span>
                 <span className="text-[10px] opacity-85 whitespace-nowrap">
-                  81 Sel · Simetri 180°
+                  Sudoku Datar + Sound
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => onSelectMode('cube4')}
-                aria-pressed={mode === 'cube4'}
+                data-testid="title-view-3d"
+                onClick={() => onSelectViewMode('3d')}
+                aria-pressed={viewMode === '3d'}
                 className="min-h-[42px] px-2.5 py-1 rounded-xl text-left transition-transform active:scale-95 flex flex-col justify-center"
                 style={{
                   backgroundColor:
-                    mode === 'cube4'
+                    viewMode === '3d'
                       ? theme.ui.buttonActiveBg
                       : theme.ui.buttonBg,
                   color:
-                    mode === 'cube4'
+                    viewMode === '3d'
                       ? theme.ui.buttonActiveText
                       : theme.ui.buttonText,
                   border: `1.5px solid ${
-                    mode === 'cube4'
+                    viewMode === '3d'
                       ? theme.ui.accentBorder
                       : theme.ui.panelBorder
                   }`,
                 }}
               >
                 <span className="text-xs font-bold whitespace-nowrap">
-                  Cube 4×4×4
+                  🎲 Mode 3D
                 </span>
                 <span className="text-[10px] opacity-85 whitespace-nowrap">
-                  64 Sel · 3D Spatial
+                  Papan 3D Interaktif
                 </span>
               </button>
             </div>
           </div>
 
-          {/* 2. 6 GDD Difficulty Levels Selector (GDD Section 2.3) */}
+          {/* 2. 6 Difficulty Levels Selector */}
           <div className="mt-2.5">
             <div className="flex items-center justify-between mb-1">
               <span
                 className="text-[10px] font-semibold uppercase tracking-wider"
                 style={{ color: theme.ui.textMuted }}
               >
-                6 Tingkat Kesulitan (GDD Section 2.3)
+                Tingkat Kesulitan Sudoku 9×9
               </span>
               <span
                 className="text-[10px] font-mono font-bold"
@@ -373,7 +396,7 @@ export default function TitleScreen({
             <div
               className="grid grid-cols-3 gap-1.5"
               role="group"
-              aria-label="6 GDD Difficulty Levels"
+              aria-label="Tingkat Kesulitan Sudoku"
             >
               {GDD_DIFFICULTIES.map((diffId) => {
                 const spec = getDifficultySpec(diffId);
@@ -400,10 +423,8 @@ export default function TitleScreen({
                   >
                     <span className="font-bold leading-tight">{spec.label}</span>
                     <span className="text-[9px] font-mono opacity-80 leading-tight">
-                      {mode === 'classic9'
-                        ? `${spec.minClues9x9}–${spec.maxClues9x9} clue`
-                        : `${spec.targetClues4x4} clue`}{' '}
-                      · {spec.scoreMultiplier.toFixed(1)}x
+                      {spec.minClues9x9}–{spec.maxClues9x9} clue ·{' '}
+                      {spec.scoreMultiplier.toFixed(1)}x
                     </span>
                   </button>
                 );
@@ -419,7 +440,7 @@ export default function TitleScreen({
               <span className="truncate">
                 Teknik: {activeDiffSpec.mainTechnique}
               </span>
-              <span className="shrink-0">Min ≥17 Clue</span>
+              <span className="shrink-0">9×9 Klasik</span>
             </div>
           </div>
 
@@ -429,7 +450,7 @@ export default function TitleScreen({
               className="text-[10px] font-semibold uppercase tracking-wider mb-1"
               style={{ color: theme.ui.textMuted }}
             >
-              Atmosphere & Audio Synth
+              Tema & Efek Suara
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {THEME_ORDER.map((id) => {
@@ -461,8 +482,8 @@ export default function TitleScreen({
             </div>
           </div>
 
-          {/* Auto-Save Resume Button (GDD Section 5.1) */}
-          {savedGame && (
+          {/* Auto-Save Resume Button */}
+          {validSavedGame && (
             <button
               type="button"
               data-testid="title-resume-saved"
@@ -476,8 +497,8 @@ export default function TitleScreen({
             >
               <span>▶ Lanjutkan Permainan Tersimpan</span>
               <span className="font-mono text-[11px] tabular-nums">
-                {savedFilledCount}/{savedTotalCount} ·{' '}
-                {formatDuration(savedGame.elapsedSeconds)}
+                {savedFilledCount}/81 ·{' '}
+                {formatDuration(validSavedGame.elapsedSeconds)}
               </span>
             </button>
           )}
@@ -496,19 +517,18 @@ export default function TitleScreen({
           >
             <span>
               Mulai Puzzle ({activeDiffSpec.label} ·{' '}
-              {mode === 'classic9' ? '9×9' : '4×4×4'})
+              {viewMode === 'light2d' ? '2D Ringan' : '3D'})
             </span>
             <span aria-hidden="true">→</span>
           </button>
 
-          {/* Secondary Quick Row: Scheduled Daily Challenge & Target KPI Dashboard */}
+          {/* Secondary Quick Row: Daily Challenge & Ranking */}
           <div className="mt-2 grid grid-cols-2 gap-1.5">
             <button
               type="button"
               data-testid="title-start-daily"
               onClick={() =>
                 onStartDailyChallenge(
-                  'classic9',
                   scheduledDailyDiff,
                   dailyInfo.seedClassic9,
                   dailyInfo.dateKey
@@ -527,7 +547,7 @@ export default function TitleScreen({
             <button
               type="button"
               data-testid="title-open-hub"
-              onClick={() => onOpenHub('kpi')}
+              onClick={() => onOpenHub('ranking')}
               className="min-h-[38px] px-2 py-1 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
               style={{
                 backgroundColor: theme.ui.buttonBg,
@@ -535,19 +555,19 @@ export default function TitleScreen({
                 border: `1px solid ${theme.ui.panelBorder}`,
               }}
             >
-              <span>📊 Target KPI & Rank</span>
+              <span>🏆 Ranking</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Single flat borderless control hint line in the bottom safe margin */}
+      {/* Single flat borderless control hint line in the bottom safe margin (desktop/tablet) */}
       <div
-        className="w-full text-center text-[11px] font-mono tracking-tight truncate mt-1"
+        className="hidden sm:block w-full text-center text-[11px] font-mono tracking-tight truncate mt-1"
         style={{ color: theme.ui.textSecondary }}
       >
-        Tap Select · ⚡ Fast Input · + / - Zoom · F Fit Lurus · 1–9 Place · N
-        Notes · Z Undo · H Smart Hint · L Hub
+        Tap Select · ⚡ Fast Input · + / - Zoom · 1–9 Isi · N Notes · Z Undo · H
+        Hint · L Ranking
       </div>
     </div>
   );

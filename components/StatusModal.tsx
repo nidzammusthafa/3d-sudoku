@@ -5,30 +5,30 @@ import { getArchitectRankTier } from '../game/careerEngine';
 import { getDifficultySpec } from '../game/sudokuEngine';
 import { THEMES, THEME_ORDER, ThemeConfig } from '../game/themes';
 import {
-  GameMode,
   GameState,
   GameThemeId,
   HubTab,
   RuleMode,
   RunSnapshot,
   UserProfileData,
+  ViewMode,
 } from '../game/types';
 import { formatDuration } from './HudOverlay';
 
 interface StatusModalProps {
   gameState: GameState;
+  viewMode: ViewMode;
   ruleMode: RuleMode;
   themeId: GameThemeId;
   theme: ThemeConfig;
-  mode: GameMode;
   snapshot: RunSnapshot;
   profile: UserProfileData;
   isAuthenticated: boolean;
   onSelectTheme: (id: GameThemeId) => void;
+  onToggleViewMode: () => void;
   onResume: () => void;
   onRestart: () => void;
   onSwitchToZenAndRestart: () => void;
-  onSwitchMode: (mode: GameMode) => void;
   onReturnToTitle: () => void;
   onOpenHub: (tab: HubTab) => void;
   onSubmitRating: (stars: number) => void;
@@ -36,18 +36,18 @@ interface StatusModalProps {
 
 export default function StatusModal({
   gameState,
+  viewMode,
   ruleMode,
   themeId,
   theme,
-  mode,
   snapshot,
   profile,
   isAuthenticated,
   onSelectTheme,
+  onToggleViewMode,
   onResume,
   onRestart,
   onSwitchToZenAndRestart,
-  onSwitchMode,
   onReturnToTitle,
   onOpenHub,
   onSubmitRating,
@@ -142,7 +142,7 @@ export default function StatusModal({
               border: `1px solid ${theme.ui.panelBorder}`,
             }}
           >
-            {snapshot.mode === 'cube4' ? '4×4×4' : '9×9'} · {diffSpec.label}
+            9×9 · {diffSpec.label}
           </div>
         </div>
 
@@ -329,7 +329,7 @@ export default function StatusModal({
               >
                 {submittedStars
                   ? `Terima kasih atas rating ${submittedStars}/5 ★!`
-                  : 'Beri rating pengalaman bermain (Target KPI ≥ 4.7★)'}
+                  : 'Beri rating pengalaman bermain Anda'}
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -451,8 +451,8 @@ export default function StatusModal({
             </button>
           )}
 
-          {/* Quick Open Stats, Target KPI & Global Leaderboard */}
-          <div className="grid grid-cols-3 gap-1.5">
+          {/* Quick Open Stats & Global Leaderboard */}
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => onOpenHub('stats')}
@@ -464,19 +464,6 @@ export default function StatusModal({
               }}
             >
               📊 Statistik
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onOpenHub('kpi')}
-              className="min-h-[38px] rounded-xl font-bold text-xs transition-transform active:scale-95"
-              style={{
-                backgroundColor: theme.ui.accentSoftBg,
-                color: theme.ui.textPrimary,
-                border: `1px solid ${theme.ui.accentBorder}`,
-              }}
-            >
-              📈 Target KPI
             </button>
 
             <button
@@ -504,14 +491,12 @@ export default function StatusModal({
                 border: `1px solid ${theme.ui.panelBorder}`,
               }}
             >
-              Puzzle {mode === 'cube4' ? '4×4×4' : '9×9'} Baru
+              Puzzle 9×9 Baru
             </button>
 
             <button
               type="button"
-              onClick={() =>
-                onSwitchMode(mode === 'cube4' ? 'classic9' : 'cube4')
-              }
+              onClick={onToggleViewMode}
               className="min-h-[38px] rounded-xl font-semibold text-xs transition-transform active:scale-95"
               style={{
                 backgroundColor: theme.ui.buttonBg,
@@ -519,7 +504,9 @@ export default function StatusModal({
                 border: `1px solid ${theme.ui.panelBorder}`,
               }}
             >
-              Ganti ke {mode === 'cube4' ? 'Monolith 9×9' : 'Cube 4×4×4'}
+              {viewMode === 'light2d'
+                ? '🎲 Beralih ke Mode 3D'
+                : '⚡ Mode Ringan (2D)'}
             </button>
           </div>
 

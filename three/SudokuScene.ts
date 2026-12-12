@@ -314,12 +314,12 @@ export class SudokuSceneManager {
     this.contactShadowMesh.position.y = floorY + 0.02;
     this.scene.add(this.contactShadowMesh);
 
-    // 7. Shared Procedural Geometries (Composite Multi-Part Tile & Turned Pillars)
-    this.tileBodyGeo = this.createChamferedTileGeometry(0.76, 0.28, 0.05);
-    this.tileFrameGeo = this.createChamferedTileGeometry(0.68, 0.305, 0.03);
-    this.tileCapGeo = new THREE.PlaneGeometry(0.63, 0.63);
-    this.tileFrontCapGeo = new THREE.PlaneGeometry(0.56, 0.2);
-    this.hitProxyGeo = new THREE.BoxGeometry(0.84, 0.38, 0.84);
+    // 7. Shared Procedural Geometries (Clean Flush Minimalist Tiles)
+    this.tileBodyGeo = new THREE.BoxGeometry(0.94, 0.22, 0.94);
+    this.tileFrameGeo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+    this.tileCapGeo = new THREE.PlaneGeometry(0.936, 0.936);
+    this.tileFrontCapGeo = new THREE.PlaneGeometry(0.01, 0.01);
+    this.hitProxyGeo = new THREE.BoxGeometry(0.95, 0.34, 0.95);
     this.pillarLatheGeo = this.createArchitecturalPillarGeometry();
 
     // 8. Scene Groups
@@ -467,10 +467,10 @@ export class SudokuSceneManager {
     this.architectureGroup.clear();
     this.beamsGroup.clear();
 
-    const spacing = mode === 'cube4' ? 1.12 : 0.94;
-    const boxGap = mode === 'cube4' ? 0.22 : 0.2;
+    const spacing = mode === 'cube4' ? 1.12 : 0.95;
+    const boxGap = mode === 'cube4' ? 0.22 : 0.16;
 
-    // Helper to compute centered X or Z coordinate with sub-box gap
+    // Helper to compute centered X or Z coordinate with subtle gap ONLY between 3x3 boxes
     const computeAxisPos = (idx: number): number => {
       if (mode === 'cube4') {
         const boxIdx = Math.floor(idx / 2);
@@ -485,10 +485,10 @@ export class SudokuSceneManager {
       }
     };
 
-    // Build Architectural Pedestal & Corner Pillars (3-12 part composite structure)
+    // Build Minimal Sleek Backing Plate (No corner pillars or bulky tabletop slab)
     this.buildBoardArchitecture(mode);
 
-    // Create composite 4-part Group for each cell
+    // Create clean flush tile group for each cell
     for (const cell of cells) {
       const baseX = computeAxisPos(cell.x);
       const baseZ = computeAxisPos(cell.z);
@@ -497,19 +497,11 @@ export class SudokuSceneManager {
       const group = new THREE.Group();
       group.position.set(baseX, targetY, baseZ);
 
-      // Part 1: Chamfered Plinth Body
+      // Part 1: Clean Flush Tile Body (unified calm surface, no black/white checkerboard)
       const bodyMat = new THREE.MeshStandardMaterial({
-        color: cell.given
-          ? this.theme.world.tileGivenBodyHex
-          : this.theme.world.tileUserBodyHex,
-        roughness: cell.given
-          ? this.theme.world.tileRoughnessGiven
-          : this.theme.world.tileRoughnessUser,
-        metalness: cell.given
-          ? this.theme.world.tileMetalnessGiven
-          : this.theme.world.tileMetalnessUser,
-        bumpMap: this.bumpTexture,
-        bumpScale: 0.004,
+        color: this.theme.world.tileEmptyBodyHex,
+        roughness: 0.42,
+        metalness: 0.12,
         transparent: true,
         opacity: 1,
       });
@@ -518,18 +510,15 @@ export class SudokuSceneManager {
       bodyMesh.receiveShadow = !this.isSoftwareGl;
       group.add(bodyMesh);
 
-      // Part 2: Metallic / Accent Collar Frame
+      // Hidden lightweight placeholder references for API parity (zero visual clutter)
       const frameMat = new THREE.MeshStandardMaterial({
         color: this.theme.world.tileBevelHex,
-        roughness: 0.25,
-        metalness: 0.72,
-        transparent: true,
-        opacity: 1,
+        visible: false,
       });
       const frameMesh = new THREE.Mesh(this.tileFrameGeo, frameMat);
-      group.add(frameMesh);
+      frameMesh.visible = false;
 
-      // Part 3: Top High-Contrast Ceramic Face Plate (populated by updateTilesVisualState below)
+      // Part 2: Top High-Contrast Face Plate (edge-to-edge crisp numeral)
       const capMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         toneMapped: false,
@@ -541,15 +530,13 @@ export class SudokuSceneManager {
       });
       const topCapMesh = new THREE.Mesh(this.tileCapGeo, capMat);
       topCapMesh.rotation.x = -Math.PI / 2;
-      topCapMesh.position.y = 0.156;
+      topCapMesh.position.y = 0.114;
       group.add(topCapMesh);
 
-      // Part 4: Front Bevel Accent Trim (no squished duplicate number clutter)
       const frontCapMesh = new THREE.Mesh(this.tileFrontCapGeo, frameMat);
-      frontCapMesh.position.set(0, 0, 0.383);
-      group.add(frontCapMesh);
+      frontCapMesh.visible = false;
 
-      // Part 5: Dedicated Layer-1 Raycast Collision Box
+      // Part 3: Dedicated Layer-1 Raycast Collision Box
       const hitProxyMesh = new THREE.Mesh(
         this.hitProxyGeo,
         new THREE.MeshBasicMaterial({ visible: false })
@@ -595,113 +582,36 @@ export class SudokuSceneManager {
   }
 
   /**
-   * Builds theme-specific 3D pedestal base, sub-grid dividers, and corner columns with finials
+   * Builds a sleek, ultra-clean minimalist backing frame flush behind the 9×9 grid
+   * (zero corner pillars, zero bulky tabletop slabs, clean subtle seams strictly between 3×3 groups)
    */
   private buildBoardArchitecture(mode: GameMode): void {
     this.architectureGroup.clear();
 
-    const pillarMat = new THREE.MeshStandardMaterial({
-      color: this.theme.world.pillarHex,
-      metalness: this.theme.world.pillarMetalness,
-      roughness: this.theme.world.pillarRoughness,
-    });
-
-    const capMat = new THREE.MeshStandardMaterial({
-      color: this.theme.world.capHex,
-      metalness: 0.65,
-      roughness: 0.2,
-    });
+    const backingColor =
+      this.theme.id === 'cute'
+        ? 0xf4c6de
+        : this.theme.id === 'battle'
+        ? 0x070b08
+        : 0x070b14;
 
     const baseMat = new THREE.MeshStandardMaterial({
-      color: this.theme.world.tileGivenBodyHex,
-      metalness: 0.35,
-      roughness: 0.55,
-      bumpMap: this.bumpTexture,
-      bumpScale: 0.005,
+      color: backingColor,
+      metalness: 0.15,
+      roughness: 0.65,
     });
 
-    const span = mode === 'cube4' ? 4.8 : 9.2;
-    const baseY = -2.35;
+    const span = mode === 'cube4' ? 4.8 : 9.06;
+    const trayY = this.computeLayerY(0) - 0.16;
 
-    // 1. Stepped Architectural Base Plinth (2 tiers)
-    const lowerPlinth = new THREE.Mesh(
-      new THREE.BoxGeometry(span + 0.9, 0.24, span + 0.9),
+    // Single crisp low-profile backing plate that naturally reveals clean seams between 3x3 groups
+    const backingPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(span, 0.14, span),
       baseMat
     );
-    lowerPlinth.position.set(0, baseY - 0.12, 0);
-    lowerPlinth.receiveShadow = !this.isSoftwareGl;
-    this.architectureGroup.add(lowerPlinth);
-
-    const upperTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(span + 0.55, 0.1, span + 0.55),
-      pillarMat
-    );
-    upperTrim.position.set(0, baseY + 0.05, 0);
-    this.architectureGroup.add(upperTrim);
-
-    // 2. Four Corner Architectural Columns + Theme Finials
-    const cornerOffset = span / 2 + 0.15;
-    const pillarHeight = mode === 'cube4' ? 4.9 : 0.75;
-    const corners: Array<[number, number]> = [
-      [-cornerOffset, -cornerOffset],
-      [cornerOffset, -cornerOffset],
-      [-cornerOffset, cornerOffset],
-      [cornerOffset, cornerOffset],
-    ];
-
-    for (const [cx, cz] of corners) {
-      const colGroup = new THREE.Group();
-      colGroup.position.set(cx, baseY + 0.1, cz);
-
-      const shaft = new THREE.Mesh(this.pillarLatheGeo, pillarMat);
-      shaft.scale.set(1, pillarHeight, 1);
-      shaft.castShadow = !this.isSoftwareGl;
-      colGroup.add(shaft);
-
-      // Theme-specific Top Finial Ornament
-      let finial: THREE.Mesh;
-      if (this.theme.id === 'battle') {
-        // Tactical octagonal muzzle crown
-        finial = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.16, 0.2, 0.22, 8),
-          capMat
-        );
-      } else if (this.theme.id === 'cute') {
-        // Pearl sphere finial
-        finial = new THREE.Mesh(new THREE.SphereGeometry(0.19, 20, 20), capMat);
-      } else {
-        // Studio turned brass finial cone/disc
-        finial = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.06, 0.18, 0.2, 20),
-          capMat
-        );
-      }
-      finial.position.y = pillarHeight + 0.11;
-      colGroup.add(finial);
-
-      this.architectureGroup.add(colGroup);
-    }
-
-    // 3. For Classic 9x9, add sculpted 3x3 metallic sub-block divider rails
-    if (mode === 'classic9') {
-      const railY = this.computeLayerY(0) - 0.04;
-      const railPositions = [-1.51, 1.51];
-      for (const pos of railPositions) {
-        const railX = new THREE.Mesh(
-          new THREE.BoxGeometry(0.07, 0.24, span - 0.3),
-          pillarMat
-        );
-        railX.position.set(pos, railY, 0);
-        this.architectureGroup.add(railX);
-
-        const railZ = new THREE.Mesh(
-          new THREE.BoxGeometry(span - 0.3, 0.24, 0.07),
-          pillarMat
-        );
-        railZ.position.set(0, railY, pos);
-        this.architectureGroup.add(railZ);
-      }
-    }
+    backingPlate.position.set(0, trayY, 0);
+    backingPlate.receiveShadow = !this.isSoftwareGl;
+    this.architectureGroup.add(backingPlate);
   }
 
   private computeLayerY(layerIdx: number): number {
@@ -780,70 +690,37 @@ export class SudokuSceneManager {
         node.capMat.needsUpdate = true;
       }
 
-      // Determine 3D Body Color & Emissive response
-      let bodyHex = cell.given
-        ? this.theme.world.tileGivenBodyHex
-        : cell.value > 0
-        ? this.theme.world.tileUserBodyHex
-        : this.theme.world.tileEmptyBodyHex;
-
+      // Determine 3D Body Color & Emissive response (unified non-checkerboard base)
+      let bodyHex = this.theme.world.tileEmptyBodyHex;
       let emissiveHex = 0x000000;
       let emissiveIntensity = 0;
 
       if (cell.conflict) {
         bodyHex = this.theme.world.tileConflictBodyHex;
         emissiveHex = this.theme.world.beamConflictHex;
-        emissiveIntensity = 0.42;
+        emissiveIntensity = 0.32;
       } else if (isSelected) {
         bodyHex = this.theme.world.tileSelectedBodyHex;
         emissiveHex = this.theme.world.beamSelectedHex;
-        emissiveIntensity = 0.38;
+        emissiveIntensity = 0.28;
       } else if (isSameDigit) {
         bodyHex = this.theme.world.tileSameDigitBodyHex;
         emissiveHex = this.theme.world.beamPeerHex;
-        emissiveIntensity = 0.45;
+        emissiveIntensity = 0.32;
       } else if (isPeer) {
         bodyHex = this.theme.world.tilePeerBodyHex;
-        emissiveHex =
-          peerRelation === 'box' || peerRelation === 'box_line'
-            ? this.theme.world.beamSelectedHex
-            : this.theme.world.beamPeerHex;
-        emissiveIntensity = 0.14;
+        emissiveHex = this.theme.world.beamPeerHex;
+        emissiveIntensity = 0.08;
       }
 
       node.bodyMat.color.setHex(bodyHex);
       node.bodyMat.emissive.setHex(emissiveHex);
       node.bodyMat.emissiveIntensity = emissiveIntensity;
 
-      node.frameMat.color.setHex(
-        cell.conflict
-          ? this.theme.world.beamConflictHex
-          : isSelected
-          ? this.theme.world.beamSelectedHex
-          : isSameDigit
-          ? this.theme.world.beamPeerHex
-          : peerRelation === 'box' || peerRelation === 'box_line'
-          ? this.theme.world.beamSelectedHex
-          : isPeer
-          ? this.theme.world.beamPeerHex
-          : this.theme.world.tileBevelHex
-      );
-
-      // Layer isolation opacity & scale
-      const isIsolatedOut =
-        this.mode === 'cube4' &&
-        this.activeLayer !== null &&
-        cell.y !== this.activeLayer;
-
-      node.targetOpacity = isIsolatedOut ? 0.14 : 1.0;
-      node.targetScale = isSelected
-        ? 1.08
-        : isSameDigit
-        ? 1.055
-        : isIsolatedOut
-        ? 0.86
-        : 1.0;
-      node.hitProxyMesh.layers.set(isIsolatedOut ? 2 : 1);
+      // Subtle elevation without expanding overlapping footprint on flush tiles
+      node.targetOpacity = 1.0;
+      node.targetScale = 1.0;
+      node.hitProxyMesh.layers.set(1);
     }
 
     this.rebuildConstraintBeams(selectedCell);
@@ -882,61 +759,37 @@ export class SudokuSceneManager {
           this.theme.world.beamSelectedHex
         );
 
-        const span = this.mode === 'cube4' ? 4.55 : 8.75;
+        const span = 8.92;
 
-        // 1. Horizontal Row & Vertical Column Translucent Light Runway Ribbons (Under-tile glow)
-        const runwayMat = new THREE.MeshBasicMaterial({
-          color: this.theme.world.beamPeerHex,
-          transparent: true,
-          opacity: 0.18,
-          depthWrite: false,
-        });
-
-        const rowRunway = new THREE.Mesh(
-          new THREE.BoxGeometry(span, 0.018, 0.78),
-          runwayMat
-        );
-        rowRunway.position.set(0, layerBaseY - 0.13, selNode.baseZ);
-        this.beamsGroup.add(rowRunway);
-
-        const colRunway = new THREE.Mesh(
-          new THREE.BoxGeometry(0.78, 0.018, span),
-          runwayMat.clone()
-        );
-        colRunway.position.set(selNode.baseX, layerBaseY - 0.13, 0);
-        this.beamsGroup.add(colRunway);
-
-        // 2. Top-Surface Precision Horizontal & Vertical Laser Guide Rails
+        // 1. Slim Precision Horizontal & Vertical Top-Surface Guide Lines
         const laserRailMat = new THREE.MeshBasicMaterial({
           color: this.theme.world.beamPeerHex,
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.48,
           depthWrite: false,
         });
 
-        const railTopY = layerBaseY + 0.148;
-        const railOffset = 0.375;
+        const railTopY = layerBaseY + 0.118;
+        const railOffset = 0.47;
 
         for (const sign of [-1, 1]) {
-          // Horizontal (Row Z) twin top edge guide rails
           const hRail = new THREE.Mesh(
-            new THREE.BoxGeometry(span, 0.022, 0.032),
+            new THREE.BoxGeometry(span, 0.014, 0.022),
             laserRailMat.clone()
           );
           hRail.position.set(0, railTopY, selNode.baseZ + sign * railOffset);
           this.beamsGroup.add(hRail);
 
-          // Vertical (Column X) twin top edge guide rails
           const vRail = new THREE.Mesh(
-            new THREE.BoxGeometry(0.032, 0.022, span),
+            new THREE.BoxGeometry(0.022, 0.014, span),
             laserRailMat.clone()
           );
           vRail.position.set(selNode.baseX + sign * railOffset, railTopY, 0);
           this.beamsGroup.add(vRail);
         }
 
-        // 3. Sub-Box Container Enclosure ("Kotak yang Sewadah" — 9 cells in 9x9, 4 cells in 4x4x4)
-        const boxSize = this.mode === 'cube4' ? 2 : 3;
+        // 2. Clean Sub-Box Container Perimeter Frame ("Kotak yang Sewadah" — 9 cells in 9x9)
+        const boxSize = 3;
         const targetBoxX = Math.floor(selectedCell.x / boxSize);
         const targetBoxZ = Math.floor(selectedCell.z / boxSize);
         let minX = Infinity;
@@ -963,120 +816,53 @@ export class SudokuSceneManager {
         if (minX <= maxX && minZ <= maxZ) {
           const boxCX = (minX + maxX) / 2;
           const boxCZ = (minZ + maxZ) / 2;
-          const boxW = maxX - minX + 0.86;
-          const boxD = maxZ - minZ + 0.86;
-          const boxTopY = layerBaseY + 0.155;
-          const barThick = 0.052;
+          const boxW = maxX - minX + 0.96;
+          const boxD = maxZ - minZ + 0.96;
+          const boxTopY = layerBaseY + 0.125;
+          const barThick = 0.044;
 
-          // Sub-Box soft glowing base tray
-          const boxTrayMat = new THREE.MeshBasicMaterial({
-            color: this.theme.world.beamSelectedHex,
-            transparent: true,
-            opacity: 0.2,
-            depthWrite: false,
-          });
-          const boxTray = new THREE.Mesh(
-            new THREE.BoxGeometry(boxW, 0.02, boxD),
-            boxTrayMat
-          );
-          boxTray.position.set(boxCX, layerBaseY - 0.12, boxCZ);
-          this.beamsGroup.add(boxTray);
-
-          // Sub-Box raised 3D luminous perimeter frame (North, South, West, East bars)
           const boxFrameMat = new THREE.MeshBasicMaterial({
             color: this.theme.world.beamSelectedHex,
             transparent: true,
-            opacity: 0.88,
+            opacity: 0.78,
             depthWrite: false,
           });
 
           const northBar = new THREE.Mesh(
-            new THREE.BoxGeometry(boxW + barThick, 0.032, barThick),
+            new THREE.BoxGeometry(boxW + barThick, 0.024, barThick),
             boxFrameMat
           );
           northBar.position.set(boxCX, boxTopY, boxCZ - boxD / 2);
           this.beamsGroup.add(northBar);
 
           const southBar = new THREE.Mesh(
-            new THREE.BoxGeometry(boxW + barThick, 0.032, barThick),
+            new THREE.BoxGeometry(boxW + barThick, 0.024, barThick),
             boxFrameMat.clone()
           );
           southBar.position.set(boxCX, boxTopY, boxCZ + boxD / 2);
           this.beamsGroup.add(southBar);
 
           const westBar = new THREE.Mesh(
-            new THREE.BoxGeometry(barThick, 0.032, boxD + barThick),
+            new THREE.BoxGeometry(barThick, 0.024, boxD + barThick),
             boxFrameMat.clone()
           );
           westBar.position.set(boxCX - boxW / 2, boxTopY, boxCZ);
           this.beamsGroup.add(westBar);
 
           const eastBar = new THREE.Mesh(
-            new THREE.BoxGeometry(barThick, 0.032, boxD + barThick),
+            new THREE.BoxGeometry(barThick, 0.024, boxD + barThick),
             boxFrameMat.clone()
           );
           eastBar.position.set(boxCX + boxW / 2, boxTopY, boxCZ);
           this.beamsGroup.add(eastBar);
-        }
-
-        // 4. Y-axis 3D Vertical Pillar Beam (Cube 4x4x4)
-        if (this.mode === 'cube4') {
-          const yA = this.computeLayerY(0);
-          const yB = this.computeLayerY(3);
-          const h = Math.abs(yA - yB) + 0.4;
-          const pillarBeamMat = new THREE.MeshBasicMaterial({
-            color: this.theme.world.beamSelectedHex,
-            transparent: true,
-            opacity: 0.52,
-            depthWrite: false,
-          });
-          const pillarBeam = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.048, 0.048, h, 10),
-            pillarBeamMat
-          );
-          pillarBeam.position.set(
-            selNode.baseX,
-            (yA + yB) / 2,
-            selNode.baseZ
-          );
-          this.beamsGroup.add(pillarBeam);
         }
       }
     } else {
       this.selectionHalo.visible = false;
     }
 
-    // 5. Same-Digit 3D Luminous Halo Beacons around every tile with matching number
-    if (activeDigit > 0) {
-      for (const cell of this.cells) {
-        if (cell.value === activeDigit && !cell.conflict) {
-          const node = this.tileNodes.get(cell.id);
-          if (!node) continue;
-          const isSel = cell.id === this.selectedCellId;
-          const ringMat = new THREE.MeshBasicMaterial({
-            color: isSel
-              ? this.theme.world.beamSelectedHex
-              : this.theme.world.beamPeerHex,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.92,
-            depthWrite: false,
-          });
-          const ringMesh = new THREE.Mesh(
-            new THREE.RingGeometry(0.38, 0.45, 32),
-            ringMat
-          );
-          ringMesh.rotation.x = -Math.PI / 2;
-          ringMesh.position.set(
-            node.baseX,
-            node.targetY + 0.162,
-            node.baseZ
-          );
-          this.beamsGroup.add(ringMesh);
-          this.sameDigitHaloMeshes.push(ringMesh);
-        }
-      }
-    }
+    // 3. Keep subtle activeDigit tracking (visual glow rendered cleanly on tile faces without floating donut rings)
+    void activeDigit;
 
     // 6. Conflict warning beams connecting violating cells
     const conflictCells = this.cells.filter((c) => c.conflict && c.value > 0);
@@ -1272,9 +1058,9 @@ export class SudokuSceneManager {
     const vHalfFov = vFovRad / 2;
     const hHalfFov = Math.atan(Math.tan(vHalfFov) * aspect);
 
-    // Ensure 100% of board width AND height fit comfortably inside the unobstructed canvas viewport
-    const radiusH = this.mode === 'cube4' ? 3.55 : 5.45;
-    const radiusV = this.mode === 'cube4' ? 3.65 : 5.35;
+    // Tighter framing so the 9x9 board fills the viewport much wider with larger numerals
+    const radiusH = this.mode === 'cube4' ? 3.55 : 4.72;
+    const radiusV = this.mode === 'cube4' ? 3.65 : 4.68;
 
     const distH = radiusH / Math.max(0.14, Math.sin(hHalfFov));
     const distV = radiusV / Math.max(0.14, Math.sin(vHalfFov));

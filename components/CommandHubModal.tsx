@@ -10,15 +10,10 @@ import {
   mergeLeaderboardEntries,
   sanitizeDisplayName,
 } from '../game/careerEngine';
-import {
-  evaluateKpiTargets,
-  LocalKpiAnalyticsState,
-} from '../game/kpiEngine';
-import { GDD_DIFFICULTIES, getDifficultySpec } from '../game/sudokuEngine';
+import { getDifficultySpec } from '../game/sudokuEngine';
 import { ThemeConfig } from '../game/themes';
 import {
   Difficulty,
-  GameMode,
   HubTab,
   LeaderboardEntryData,
   MatchRecordData,
@@ -37,16 +32,14 @@ interface CommandHubModalProps {
   matches: MatchRecordData[];
   cloudLeaderboard: LeaderboardEntryData[];
   localLeaderboard: LeaderboardEntryData[];
-  kpiState: LocalKpiAnalyticsState;
+  completedDailyDates: string[];
   onClose: () => void;
   onChangeTab: (tab: HubTab) => void;
   onSignInGoogle: () => void;
   onSignOut: () => void;
   onUpdateDisplayName: (newName: string) => Promise<void> | void;
   onResetStatistics?: () => Promise<void> | void;
-  onOpenTutorial?: () => void;
   onStartDailyChallenge: (
-    mode: GameMode,
     difficulty: Difficulty,
     seed: number,
     dateKey: string
@@ -82,14 +75,13 @@ export default function CommandHubModal({
   matches,
   cloudLeaderboard,
   localLeaderboard,
-  kpiState,
+  completedDailyDates,
   onClose,
   onChangeTab,
   onSignInGoogle,
   onSignOut,
   onUpdateDisplayName,
   onResetStatistics,
-  onOpenTutorial,
   onStartDailyChallenge,
 }: CommandHubModalProps) {
   const [editingName, setEditingName] = useState(false);
@@ -97,7 +89,6 @@ export default function CommandHubModal({
   const [savingName, setSavingName] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
-  const [lbModeFilter, setLbModeFilter] = useState<GameMode | 'all'>('all');
   const [lbDiffFilter, setLbDiffFilter] = useState<Difficulty | 'all'>('all');
 
   if (!open) return null;
@@ -109,8 +100,8 @@ export default function CommandHubModal({
   const scheduledDailyDiff = getScheduledDailyDifficulty();
   const scheduledDailySpec = getDifficultySpec(scheduledDailyDiff);
 
-  // Combine cloud matches + local KPI completed dates for Monthly Daily Calendar
-  const completedDailySet = new Set<string>(kpiState.dailyCompletedDates);
+  // Combine cloud matches + locally completed daily dates for Monthly Daily Calendar
+  const completedDailySet = new Set<string>(completedDailyDates);
   for (const m of matches) {
     if (m.isDailyChallenge && m.dailyDateKey) {
       completedDailySet.add(m.dailyDateKey);
@@ -121,13 +112,10 @@ export default function CommandHubModal({
     Array.from(completedDailySet)
   );
 
-  const kpiTargets = evaluateKpiTargets(kpiState);
-  const metKpiCount = kpiTargets.filter((k) => k.met).length;
-
   const rankedEntries = mergeLeaderboardEntries(
     cloudLeaderboard,
     localLeaderboard,
-    lbModeFilter,
+    'classic9',
     lbDiffFilter
   );
 
@@ -170,7 +158,6 @@ export default function CommandHubModal({
 
   const tabs: Array<{ id: HubTab; label: string; badge?: string }> = [
     { id: 'profile', label: 'Profil & Daily' },
-    { id: 'kpi', label: 'Target KPI', badge: `${metKpiCount}/${kpiTargets.length}` },
     { id: 'stats', label: 'Statistik', badge: String(profile.totalGamesWon) },
     { id: 'ranking', label: 'Ranking', badge: rankingBadge },
     { id: 'achievements', label: 'Medali', badge: `${unlockedCount}/10` },
@@ -182,7 +169,7 @@ export default function CommandHubModal({
       style={{ backgroundColor: 'rgba(4, 7, 15, 0.84)' }}
       role="dialog"
       aria-modal="true"
-      aria-label="KUBO Architect Hub — Login, Target KPI, Statistik, dan Ranking"
+      aria-label="KUBO Hub — Profil, Statistik, dan Ranking"
       data-testid="command-hub-modal"
     >
       <div
@@ -257,9 +244,9 @@ export default function CommandHubModal({
           </button>
         </div>
 
-        {/* Navigation Tabs (5 Tabs including Target KPI) */}
+        {/* Navigation Tabs (4 Clean Tabs) */}
         <div
-          className="grid grid-cols-5 gap-1 p-2 shrink-0"
+          className="grid grid-cols-4 gap-1 p-2 shrink-0"
           style={{
             backgroundColor: theme.ui.buttonBg,
             borderBottom: `1px solid ${theme.ui.panelBorder}`,
@@ -548,7 +535,6 @@ export default function CommandHubModal({
                         type="button"
                         onClick={() =>
                           onStartDailyChallenge(
-                            'classic9',
                             d.scheduledDifficulty,
                             dailyInfo.seedClassic9 + d.dayNumber,
                             d.dateKey
@@ -588,281 +574,35 @@ export default function CommandHubModal({
                   })}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="hub-start-daily-classic9"
-                    onClick={() =>
-                      onStartDailyChallenge(
-                        'classic9',
-                        scheduledDailyDiff,
-                        dailyInfo.seedClassic9,
-                        dailyInfo.dateKey
-                      )
-                    }
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl font-bold text-xs flex items-center justify-between transition-transform active:scale-95"
-                    style={{
-                      backgroundColor: theme.ui.accentBg,
-                      color: theme.ui.accentText,
-                    }}
-                  >
-                    <span>
-                      Main Daily 9×9 ({scheduledDailySpec.label})
-                    </span>
-                    <span className="font-mono text-[11px] opacity-90">
-                      #{dailyInfo.seedClassic9.toString(16).slice(0, 6).toUpperCase()} →
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="hub-start-daily-cube4"
-                    onClick={() =>
-                      onStartDailyChallenge(
-                        'cube4',
-                        scheduledDailyDiff,
-                        dailyInfo.seedCube4,
-                        dailyInfo.dateKey
-                      )
-                    }
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl font-bold text-xs flex items-center justify-between transition-transform active:scale-95"
-                    style={{
-                      backgroundColor: theme.ui.panelBg,
-                      color: theme.ui.textPrimary,
-                      border: `1px solid ${theme.ui.accentBorder}`,
-                    }}
-                  >
-                    <span>Main Daily Cube 4×4×4</span>
-                    <span className="font-mono text-[11px] opacity-80">
-                      #{dailyInfo.seedCube4.toString(16).slice(0, 6).toUpperCase()} →
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* =============================================================== */}
-          {/* TAB 2: TARGET KPI & LOCAL ANALYTICS DASHBOARD (GDD SECTION 4)   */}
-          {/* =============================================================== */}
-          {activeTab === 'kpi' && (
-            <div className="space-y-4" data-testid="hub-kpi-dashboard">
-              {/* Top KPI Summary Banner */}
-              <div
-                className="p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                style={{
-                  backgroundColor: theme.ui.accentSoftBg,
-                  border: `1.5px solid ${theme.ui.accentBorder}`,
-                }}
-              >
-                <div>
-                  <div className="text-xs font-mono uppercase tracking-wider font-bold">
-                    Dokumen Desain & Target KPI (Disimpan Lokal di Perangkat)
-                  </div>
-                  <div className="text-sm font-bold mt-0.5">
-                    {metKpiCount} dari {kpiTargets.length} Indikator Target KPI
-                    Terpenuhi · Simetri Rotasi 180° Aktif
-                  </div>
-                </div>
-
-                {onOpenTutorial && (
-                  <button
-                    type="button"
-                    data-testid="kpi-open-tutorial-btn"
-                    onClick={() => {
-                      onClose();
-                      onOpenTutorial();
-                    }}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-transform active:scale-95"
-                    style={{
-                      backgroundColor: theme.ui.accentBg,
-                      color: theme.ui.accentText,
-                    }}
-                  >
-                    🎓 Buka Tutorial FTUE
-                  </button>
-                )}
-              </div>
-
-              {/* 8 GDD KPI Evaluation Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {kpiTargets.map((item) => (
-                  <div
-                    key={item.id}
-                    data-testid={`kpi-card-${item.id}`}
-                    className="p-3.5 rounded-xl flex flex-col justify-between gap-1.5"
-                    style={{
-                      backgroundColor: theme.ui.buttonBg,
-                      border: `1.5px solid ${
-                        item.met
-                          ? 'rgba(16, 185, 129, 0.45)'
-                          : theme.ui.panelBorder
-                      }`,
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold">{item.title}</span>
-                      <span
-                        className="px-2 py-0.5 rounded text-[10px] font-mono font-bold"
-                        style={{
-                          backgroundColor: item.met
-                            ? 'rgba(16, 185, 129, 0.18)'
-                            : theme.ui.panelBg,
-                          color: item.met ? '#34D399' : theme.ui.textSecondary,
-                        }}
-                      >
-                        {item.met ? '✓ TERPENUHI' : 'PANTAU'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-baseline justify-between font-mono">
-                      <span
-                        className="text-base font-extrabold tabular-nums"
-                        style={{ color: theme.ui.textPrimary }}
-                      >
-                        {item.currentLabel}
-                      </span>
-                      <span
-                        className="text-[11px]"
-                        style={{ color: theme.ui.accentBg }}
-                      >
-                        Target: {item.targetLabel}
-                      </span>
-                    </div>
-
-                    <div
-                      className="text-[11px] font-mono"
-                      style={{ color: theme.ui.textSecondary }}
-                    >
-                      {item.detail}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Per-Difficulty Completion Breakdown across all 6 GDD levels */}
-              <div
-                className="p-3.5 rounded-xl space-y-2"
-                style={{
-                  backgroundColor: theme.ui.buttonBg,
-                  border: `1px solid ${theme.ui.panelBorder}`,
-                }}
-              >
-                <div className="text-xs font-mono font-bold uppercase tracking-wider">
-                  Distribusi Penyelesaian 6 Tingkat Kesulitan (GDD Section 2.3)
-                </div>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {GDD_DIFFICULTIES.map((diffId) => {
-                    const spec = getDifficultySpec(diffId);
-                    const started = kpiState.byDifficulty[diffId]?.started || 0;
-                    const completed =
-                      kpiState.byDifficulty[diffId]?.completed || 0;
-                    return (
-                      <div
-                        key={diffId}
-                        className="p-2 rounded-lg text-center font-mono"
-                        style={{
-                          backgroundColor: theme.ui.panelBg,
-                          border: `1px solid ${theme.ui.panelBorder}`,
-                        }}
-                      >
-                        <div className="text-xs font-bold">{spec.label}</div>
-                        <div
-                          className="text-sm font-extrabold tabular-nums my-0.5"
-                          style={{ color: theme.ui.accentBg }}
-                        >
-                          {completed}/{started}
-                        </div>
-                        <div
-                          className="text-[9px]"
-                          style={{ color: theme.ui.textSecondary }}
-                        >
-                          {spec.scoreMultiplier.toFixed(1)}x
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Live Local Analytics Event Log (GDD Section 4.5 Mandatory Events) */}
-              <div
-                className="rounded-xl overflow-hidden"
-                style={{
-                  backgroundColor: theme.ui.buttonBg,
-                  border: `1px solid ${theme.ui.panelBorder}`,
-                }}
-              >
-                <div
-                  className="px-3.5 py-2.5 flex items-center justify-between"
-                  style={{ borderBottom: `1px solid ${theme.ui.panelBorder}` }}
+                <button
+                  type="button"
+                  data-testid="hub-start-daily-classic9"
+                  onClick={() =>
+                    onStartDailyChallenge(
+                      scheduledDailyDiff,
+                      dailyInfo.seedClassic9,
+                      dailyInfo.dateKey
+                    )
+                  }
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl font-bold text-xs flex items-center justify-between transition-transform active:scale-95"
+                  style={{
+                    backgroundColor: theme.ui.accentBg,
+                    color: theme.ui.accentText,
+                  }}
                 >
-                  <span className="text-xs font-mono font-bold uppercase tracking-wider">
-                    Log Event Analitik Lokal ({kpiState.events.length} Event)
+                  <span>
+                    Main Daily Sudoku 9×9 ({scheduledDailySpec.label})
                   </span>
-                  <span
-                    className="text-[10px] font-mono"
-                    style={{ color: theme.ui.textSecondary }}
-                  >
-                    localStorage · Tanpa Server Eksternal
+                  <span className="font-mono text-[11px] opacity-90">
+                    #{dailyInfo.seedClassic9.toString(16).slice(0, 6).toUpperCase()} →
                   </span>
-                </div>
-
-                {kpiState.events.length === 0 ? (
-                  <div
-                    className="p-4 text-center text-xs"
-                    style={{ color: theme.ui.textSecondary }}
-                  >
-                    Belum ada event tercatat. Mulai puzzle atau jalankan
-                    tutorial untuk merekam event analitik GDD.
-                  </div>
-                ) : (
-                  <div
-                    className="divide-y max-h-48 overflow-y-auto font-mono text-[11px]"
-                    style={{ borderColor: theme.ui.panelBorder }}
-                  >
-                    {kpiState.events.slice(0, 25).map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="px-3.5 py-2 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0 truncate">
-                          <span
-                            className="font-bold"
-                            style={{ color: theme.ui.accentBg }}
-                          >
-                            {ev.name}
-                          </span>
-                          <span
-                            className="ml-2"
-                            style={{ color: theme.ui.textSecondary }}
-                          >
-                            {JSON.stringify(ev.params)}
-                          </span>
-                        </div>
-                        <span
-                          className="text-[10px] shrink-0 tabular-nums"
-                          style={{ color: theme.ui.textMuted }}
-                        >
-                          {new Date(ev.timestampMs).toLocaleTimeString(
-                            'id-ID',
-                            {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              second: '2-digit',
-                            }
-                          )}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                </button>
               </div>
             </div>
           )}
 
           {/* =============================================================== */}
-          {/* TAB 3: CAREER STATISTICS & MATCH HISTORY                        */}
+          {/* TAB 2: CAREER STATISTICS & MATCH HISTORY                        */}
           {/* =============================================================== */}
           {activeTab === 'stats' && (
             <div className="space-y-4">
@@ -871,7 +611,7 @@ export default function CommandHubModal({
                   {
                     label: 'Total Menang',
                     value: String(profile.totalGamesWon),
-                    sub: `${profile.cube4Wins} Cube · ${profile.classic9Wins} Mono`,
+                    sub: `${profile.classic9Wins} puzzle 9×9 selesai`,
                   },
                   {
                     label: 'Total Skor',
@@ -879,14 +619,14 @@ export default function CommandHubModal({
                     sub: `Rata-rata ${avgScore.toLocaleString()} pts`,
                   },
                   {
-                    label: 'Waktu Terbaik 4×4×4',
-                    value: formatDuration(profile.bestTimeCube4),
-                    sub: `${profile.cube4Wins} selesai`,
-                  },
-                  {
                     label: 'Waktu Terbaik 9×9',
                     value: formatDuration(profile.bestTimeClassic9),
                     sub: `${profile.classic9Wins} selesai`,
+                  },
+                  {
+                    label: 'Skor Rata-rata',
+                    value: avgScore.toLocaleString(),
+                    sub: 'Poin per permainan',
                   },
                   {
                     label: 'Perfect Clear',
@@ -908,9 +648,9 @@ export default function CommandHubModal({
                     value: `${unlockedCount} / 10`,
                     sub: rankInfo.title,
                   },
-                ].map((kpi) => (
+                ].map((stat) => (
                   <div
-                    key={kpi.label}
+                    key={stat.label}
                     className="p-3 rounded-xl flex flex-col justify-between"
                     style={{
                       backgroundColor: theme.ui.buttonBg,
@@ -921,16 +661,16 @@ export default function CommandHubModal({
                       className="text-[11px] font-semibold"
                       style={{ color: theme.ui.textSecondary }}
                     >
-                      {kpi.label}
+                      {stat.label}
                     </span>
                     <span className="text-lg font-mono font-extrabold tabular-nums my-1">
-                      {kpi.value}
+                      {stat.value}
                     </span>
                     <span
                       className="text-[10px] font-mono truncate"
                       style={{ color: theme.ui.textMuted }}
                     >
-                      {kpi.sub}
+                      {stat.sub}
                     </span>
                   </div>
                 ))}
@@ -1010,8 +750,8 @@ export default function CommandHubModal({
                     style={{ color: theme.ui.textSecondary }}
                   >
                     {isAuthenticated
-                      ? 'Statistik bersih (0 pertandingan). Selesaikan papan Cube 4×4×4 atau Monolith 9×9 untuk mencatat rekor akun Anda!'
-                      : 'Hanya akun yang login yang dicatat statistik cloud-nya. Metrik lokal tetap dapat dilihat pada tab Target KPI.'}
+                      ? 'Statistik bersih (0 pertandingan). Selesaikan papan Sudoku 9×9 untuk mencatat rekor akun Anda!'
+                      : 'Login dengan Google untuk menyimpan statistik dan riwayat permainan Anda ke cloud.'}
                   </div>
                 ) : (
                   <div
@@ -1028,11 +768,7 @@ export default function CommandHubModal({
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-bold">
-                                {m.mode === 'cube4'
-                                  ? 'Cube 4×4×4'
-                                  : 'Monolith 9×9'}
-                              </span>
+                              <span className="font-bold">Sudoku 9×9</span>
                               <span
                                 className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase"
                                 style={{
@@ -1105,45 +841,20 @@ export default function CommandHubModal({
           )}
 
           {/* =============================================================== */}
-          {/* TAB 4: GLOBAL RANKING / LEADERBOARD                             */}
+          {/* TAB 3: GLOBAL RANKING / LEADERBOARD (SUDOKU 9×9)                */}
           {/* =============================================================== */}
           {activeTab === 'ranking' && (
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
                 <div
-                  className="grid grid-cols-3 gap-1 p-1 rounded-xl"
+                  className="px-3 py-2 rounded-xl text-xs font-mono font-bold flex items-center gap-2"
                   style={{
                     backgroundColor: theme.ui.buttonBg,
                     border: `1px solid ${theme.ui.panelBorder}`,
+                    color: theme.ui.textPrimary,
                   }}
                 >
-                  {(
-                    [
-                      { id: 'all', label: 'Semua Mode' },
-                      { id: 'classic9', label: 'Monolith 9×9' },
-                      { id: 'cube4', label: 'Cube 4×4×4' },
-                    ] as const
-                  ).map((f) => {
-                    const active = lbModeFilter === f.id;
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => setLbModeFilter(f.id)}
-                        className="min-h-[36px] px-2.5 rounded-lg text-xs font-bold transition-transform active:scale-95 whitespace-nowrap"
-                        style={{
-                          backgroundColor: active
-                            ? theme.ui.accentBg
-                            : 'transparent',
-                          color: active
-                            ? theme.ui.accentText
-                            : theme.ui.textSecondary,
-                        }}
-                      >
-                        {f.label}
-                      </button>
-                    );
-                  })}
+                  <span>🏆 Papan Ranking Sudoku 9×9</span>
                 </div>
 
                 <div
@@ -1314,8 +1025,7 @@ export default function CommandHubModal({
                               <span>{entry.rankTier}</span>
                               <span>·</span>
                               <span>
-                                {entry.mode === 'cube4' ? '4×4×4' : '9×9'}{' '}
-                                {getDifficultySpec(entry.difficulty).label}
+                                9×9 {getDifficultySpec(entry.difficulty).label}
                               </span>
                               {entry.flawless && (
                                 <span style={{ color: '#34D399' }}>

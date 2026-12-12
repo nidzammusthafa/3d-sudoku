@@ -28,6 +28,7 @@ import {
 } from '../game/kpiEngine';
 import { soundEngine } from '../game/soundEngine';
 import {
+  applyAutoCompleteSingleDigit,
   applyCellInput,
   applySmartHint,
   calculateCellPlacementPoints,
@@ -35,6 +36,7 @@ import {
   generatePuzzle,
   getMaxDigit,
   getRemainingDigitCounts,
+  getSingleRemainingDigitCompletion,
   isPuzzleSolved,
   makeCellId,
   undoMove,
@@ -610,11 +612,22 @@ export default function KuboGameApp() {
     const saved = loadActiveGameState();
     if (!saved || saved.cells.length === 0) return;
 
+    const singleInfo = getSingleRemainingDigitCompletion(
+      saved.cells,
+      saved.mode
+    );
+    const resumeHighlight =
+      singleInfo?.digit ||
+      saved.highlightedDigit ||
+      saved.cells.find((c) => c.value > 0)?.value ||
+      1;
+
     setMode(saved.mode);
     setDifficulty(saved.difficulty);
     setRuleMode(saved.ruleMode);
     setCells(saved.cells);
     setSelectedCellId(saved.selectedCellId || saved.cells[0].id);
+    setHighlightedDigit(resumeHighlight);
     setElapsedSeconds(saved.elapsedSeconds);
     setMovesCount(saved.movesCount);
     setHintsUsed(saved.hintsUsed);
@@ -638,7 +651,8 @@ export default function KuboGameApp() {
       manager.loadPuzzle(
         saved.mode,
         saved.cells,
-        saved.selectedCellId || saved.cells[0].id
+        saved.selectedCellId || saved.cells[0].id,
+        resumeHighlight
       );
       manager.setTitleShowcase(false);
     }
@@ -1053,12 +1067,15 @@ export default function KuboGameApp() {
           mistakes_so_far: nextMistakes,
         });
 
-        soundEngine.playConflict();
-        triggerHaptic([35, 50, 45]);
+        const isFatalThirdStrike =
+          curRuleMode === 'standard' && nextMistakes >= MAX_STANDARD_MISTAKES;
+
         sceneManagerRef.current?.pulseTile(curSelId, 'conflict');
 
         // Check 3-Strikes Game Over in Standard Rule Mode
-        if (curRuleMode === 'standard' && nextMistakes >= MAX_STANDARD_MISTAKES) {
+        if (isFatalThirdStrike) {
+          soundEngine.playDefeat();
+          triggerHaptic([80, 70, 80, 70, 180]);
           clearActiveGameState();
           setSavedGame(null);
           const filledCells = res.cells.filter(
@@ -1087,6 +1104,9 @@ export default function KuboGameApp() {
           if (typeof document !== 'undefined') {
             document.body.dataset.state = 'failed';
           }
+        } else {
+          soundEngine.playConflict();
+          triggerHaptic([35, 50, 45]);
         }
         return;
       }
@@ -1268,6 +1288,89 @@ export default function KuboGameApp() {
     }
   }, [logKpiEvent, recordCompletedPuzzle]);
 
+  // Auto-Finish when only 1 unique digit remains on the board (e.g. 3 remaining 9s)
+  const handleAutoFinishSingleDigit = useCallback(() => {
+    const {
+      cells: curCells,
+      mode: curMode,
+      difficulty: curDiff,
+      isDailyChallenge: curIsDaily,
+      dailyDateKey: curDailyKey,
+      elapsedSeconds: curElapsed,
+      movesCount: curMoves,
+      hintsUsed: curHints,
+      mistakesCount: curMistakes,
+      conflictsTriggered: curConflicts,
+      liveScore: curLiveScore,
+      comboCount: curCombo,
+      maxCombo: curMaxCombo,
+    } = stateRef.current;
+
+    const autoRes = applyAutoCompleteSingleDigit(curCells, curMode);
+    if (!autoRes) return;
+
+    let nextLiveScore = curLiveScore;
+    let nextCombo = curCombo;
+    let nextMaxCombo = curMaxCombo;
+    for (let i = 0; i < autoRes.completedInfo.remainingCount; i++) {
+      const step = calculateCellPlacementPoints(curDiff, nextCombo);
+      nextLiveScore += step.points;
+      nextCombo = step.nextComboCount;
+      nextMaxCombo = Math.max(nextMaxCombo, nextCombo);
+    }
+
+    const nextMoves = curMoves + autoRes.completedInfo.remainingCount;
+    const lastFilledId =
+      autoRes.completedInfo.cellIds[autoRes.completedInfo.cellIds.length - 1];
+
+    setCells(autoRes.cells);
+    setSelectedCellId(lastFilledId);
+    setHighlightedDigit(autoRes.completedInfo.digit);
+    setHintExplanation(null);
+    setMovesCount(nextMoves);
+    setLiveScore(nextLiveScore);
+    setComboCount(nextCombo);
+    setMaxCombo(nextMaxCombo);
+    setWheelState({ open: false, screenX: 0, screenY: 0 });
+
+    const earnedScore = recordCompletedPuzzle({
+      mode: curMode,
+      difficulty: curDiff,
+      elapsedSeconds: curElapsed,
+      movesCount: nextMoves,
+      hintsUsed: curHints,
+      conflictsCount: curConflicts,
+      mistakesCount: curMistakes,
+      liveCellScore: nextLiveScore,
+      maxCombo: nextMaxCombo,
+      isDailyChallenge: curIsDaily,
+      dailyDateKey: curDailyKey,
+    });
+
+    setRunSnapshot({
+      mode: curMode,
+      difficulty: curDiff,
+      elapsedSeconds: curElapsed,
+      movesCount: nextMoves,
+      hintsUsed: curHints,
+      conflictsTriggered: curConflicts,
+      mistakesCount: curMistakes,
+      score: earnedScore,
+      maxCombo: nextMaxCombo,
+      isDailyChallenge: curIsDaily,
+      dailyDateKey: curDailyKey,
+    });
+    setGameState('gameover');
+    if (typeof document !== 'undefined') {
+      document.body.dataset.state = 'gameover';
+    }
+    soundEngine.playVictory();
+    triggerHaptic([25, 40, 25, 40, 60]);
+    for (const cid of autoRes.completedInfo.cellIds) {
+      sceneManagerRef.current?.pulseTile(cid, 'victory');
+    }
+  }, [recordCompletedPuzzle]);
+
   // Pause Game
   const handlePause = useCallback(() => {
     const {
@@ -1430,6 +1533,14 @@ export default function KuboGameApp() {
         return;
       }
 
+      if (e.key === 'Enter') {
+        if (getSingleRemainingDigitCompletion(st.cells, st.mode)) {
+          e.preventDefault();
+          handleAutoFinishSingleDigit();
+          return;
+        }
+      }
+
       const maxD = getMaxDigit(st.mode);
       if (/^[1-9]$/.test(e.key)) {
         const d = Number(e.key);
@@ -1492,6 +1603,7 @@ export default function KuboGameApp() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     handleAlignStraightDefault,
+    handleAutoFinishSingleDigit,
     handlePause,
     handlePlaceDigit,
     handleResetZoom,
@@ -1507,6 +1619,10 @@ export default function KuboGameApp() {
   const maxDigit = getMaxDigit(mode);
   const selectedCell = cells.find((c) => c.id === selectedCellId) || null;
   const remainingCounts = getRemainingDigitCounts(cells, maxDigit);
+  const singleRemainingDigit =
+    gameState === 'playing'
+      ? getSingleRemainingDigitCompletion(cells, mode)
+      : null;
 
   const canvasTopInset = gameState === 'title' ? '0px' : '54px';
   const canvasBottomInset =
@@ -1615,9 +1731,11 @@ export default function KuboGameApp() {
           layerSpread={layerSpread}
           dockCollapsed={dockCollapsed}
           remainingCounts={remainingCounts}
+          singleRemainingDigit={singleRemainingDigit}
           isDailyChallenge={isDailyChallenge}
           isAuthenticated={Boolean(firebaseUser)}
           onPlaceDigit={(digit) => handlePlaceDigit(digit)}
+          onAutoFinishSingleDigit={handleAutoFinishSingleDigit}
           onHighlightDigit={(digit) => {
             setHighlightedDigit(digit);
             soundEngine.playSelect();

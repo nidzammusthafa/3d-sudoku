@@ -6,6 +6,7 @@ import {
   GameMode,
   MoveRecord,
   PuzzleInstance,
+  SingleRemainingDigitInfo,
   SmartHintExplanation,
 } from './types';
 
@@ -1158,4 +1159,71 @@ export function getRemainingDigitCounts(
 
 function modeTotalPerDigit(totalCells: number, maxDigit: number): number {
   return Math.round(totalCells / maxDigit);
+}
+
+/**
+ * Detects whether all remaining empty cells on a conflict-free board belong to
+ * exactly ONE unique remaining digit (e.g. only 3 empty cells of digit 9 left)
+ * and filling them all immediately yields a valid solved puzzle.
+ */
+export function getSingleRemainingDigitCompletion(
+  cells: CellData[],
+  mode: GameMode
+): SingleRemainingDigitInfo | null {
+  if (cells.length === 0) return null;
+  if (cells.some((c) => c.conflict)) return null;
+
+  const emptyCells = cells.filter((c) => c.value === 0);
+  if (emptyCells.length === 0) return null;
+
+  const maxDigit = getMaxDigit(mode);
+  const remainingCounts = getRemainingDigitCounts(cells, maxDigit);
+  const remainingDigits: number[] = [];
+  for (let d = 1; d <= maxDigit; d++) {
+    if ((remainingCounts[d] || 0) > 0) {
+      remainingDigits.push(d);
+    }
+  }
+
+  if (remainingDigits.length !== 1) return null;
+
+  const lastDigit = remainingDigits[0];
+  if (remainingCounts[lastDigit] !== emptyCells.length) return null;
+
+  const candidateCells = cells.map((c) =>
+    c.value === 0 ? { ...c, value: lastDigit, notes: [], conflict: false } : c
+  );
+
+  if (!isPuzzleSolved(candidateCells, mode)) return null;
+
+  return {
+    digit: lastDigit,
+    remainingCount: emptyCells.length,
+    cellIds: emptyCells.map((c) => c.id),
+  };
+}
+
+/**
+ * Auto-fills all remaining empty cells with the sole remaining digit to complete the game.
+ */
+export function applyAutoCompleteSingleDigit(
+  cells: CellData[],
+  mode: GameMode
+): {
+  cells: CellData[];
+  completedInfo: SingleRemainingDigitInfo;
+} | null {
+  const info = getSingleRemainingDigitCompletion(cells, mode);
+  if (!info) return null;
+
+  const filled = cells.map((c) =>
+    c.value === 0 ? { ...c, value: info.digit, notes: [], conflict: false } : c
+  );
+  const evaluated = evaluateConflicts(filled, mode);
+  if (evaluated.hasConflicts) return null;
+
+  return {
+    cells: evaluated.cells,
+    completedInfo: info,
+  };
 }

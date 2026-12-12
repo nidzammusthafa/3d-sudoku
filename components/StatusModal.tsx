@@ -125,7 +125,7 @@ export default function StatusModal({
                 </span>
               )}
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight mt-0.5 whitespace-nowrap">
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight leading-tight mt-0.5">
               {isVictory
                 ? 'Structure Complete'
                 : isFailed

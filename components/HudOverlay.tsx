@@ -11,6 +11,7 @@ import {
   GameMode,
   HubTab,
   RuleMode,
+  SingleRemainingDigitInfo,
   SmartHintExplanation,
 } from '../game/types';
 
@@ -41,9 +42,11 @@ interface HudOverlayProps {
   layerSpread: number;
   dockCollapsed: boolean;
   remainingCounts: Record<number, number>;
+  singleRemainingDigit?: SingleRemainingDigitInfo | null;
   isDailyChallenge?: boolean;
   isAuthenticated?: boolean;
   onPlaceDigit: (digit: number) => void;
+  onAutoFinishSingleDigit?: () => void;
   onHighlightDigit?: (digit: number) => void;
   onToggleNotesMode: () => void;
   onToggleFastInputMode: () => void;
@@ -107,9 +110,11 @@ export default function HudOverlay({
   layerSpread,
   dockCollapsed,
   remainingCounts,
+  singleRemainingDigit = null,
   isDailyChallenge = false,
   isAuthenticated = false,
   onPlaceDigit,
+  onAutoFinishSingleDigit,
   onHighlightDigit,
   onToggleNotesMode,
   onToggleFastInputMode,
@@ -646,6 +651,55 @@ export default function HudOverlay({
               }}
             >
               ✕
+            </button>
+          </div>
+        )}
+
+        {/* Single Remaining Digit Instant Finish Banner */}
+        {singleRemainingDigit && onAutoFinishSingleDigit && (
+          <div
+            data-testid="hud-auto-finish-banner"
+            className="pointer-events-auto w-full mb-1.5 px-3 py-2 rounded-xl shadow-xl flex items-center justify-between gap-2.5"
+            style={{
+              backgroundColor: theme.ui.panelBgSolid,
+              border: `1.5px solid ${theme.ui.accentBorder}`,
+              color: theme.ui.textPrimary,
+              boxShadow: `0 6px 24px ${theme.ui.accentSoftBg}`,
+            }}
+            role="status"
+          >
+            <div className="min-w-0 text-xs leading-snug">
+              <div className="font-mono font-bold flex items-center gap-1.5">
+                <span style={{ color: theme.ui.accentBg }}>
+                  ✨ Tersisa {singleRemainingDigit.remainingCount}× Angka{' '}
+                  {singleRemainingDigit.digit}
+                </span>
+              </div>
+              <p
+                className="mt-0.5 text-[11px] leading-tight"
+                style={{ color: theme.ui.textSecondary }}
+              >
+                1 angka tersisa · Langsung selesaikan papan
+              </p>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-auto-finish-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onAutoFinishSingleDigit();
+              }}
+              aria-label={`Selesaikan Permainan Isi ${singleRemainingDigit.remainingCount} Angka ${singleRemainingDigit.digit}`}
+              className="shrink-0 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-mono font-extrabold tracking-wide shadow-md transition-transform active:scale-95 whitespace-nowrap"
+              style={{
+                backgroundColor: theme.ui.accentBg,
+                color: theme.ui.accentText,
+                border: `1.5px solid ${theme.ui.accentBorder}`,
+              }}
+            >
+              Selesaikan ({singleRemainingDigit.remainingCount}×{' '}
+              {singleRemainingDigit.digit})
             </button>
           </div>
         )}

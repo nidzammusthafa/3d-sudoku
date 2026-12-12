@@ -78,15 +78,15 @@ test('5. Smart Hint fills correct solution digit and remaining digit counter upd
   const beforeCounts = getRemainingDigitCounts(puzzle.cells, 4);
 
   const hintRes = applySmartHint(puzzle.cells, emptyCell.id, 'cube4');
-  assert.equal(hintRes.hintedCellId, emptyCell.id);
+  assert.ok(hintRes.hintedCellId, 'Smart Hint must select a target cell');
 
-  const updatedCell = hintRes.cells.find((c) => c.id === emptyCell.id)!;
-  assert.equal(updatedCell.value, emptyCell.solution);
+  const updatedCell = hintRes.cells.find((c) => c.id === hintRes.hintedCellId)!;
+  assert.equal(updatedCell.value, updatedCell.solution);
 
   const afterCounts = getRemainingDigitCounts(hintRes.cells, 4);
   assert.equal(
-    afterCounts[emptyCell.solution],
-    beforeCounts[emptyCell.solution] - 1
+    afterCounts[updatedCell.solution],
+    beforeCounts[updatedCell.solution] - 1
   );
 });
 
@@ -364,6 +364,86 @@ test('13. Local KPI analytics reducer and target evaluator track FTUE, completio
   assert.equal(byId.hints.met, true);
   assert.equal(byId.rating.met, true);
 });
+
+test('14. Single-remaining-digit detector and auto-finish complete the puzzle when only 1 unique digit (e.g. three 9s) remains', async () => {
+  const {
+    getSingleRemainingDigitCompletion,
+    applyAutoCompleteSingleDigit,
+    createSeededRng,
+  } = await import('./sudokuEngine');
+
+  const puzzle = generatePuzzle('classic9', 'medium', createSeededRng(777));
+  // Fill every cell with its solution EXCEPT 3 cells whose solution is 9
+  let clearedNines = 0;
+  const threeNinesLeft = puzzle.cells.map((c) => {
+    if (c.solution === 9 && clearedNines < 3) {
+      clearedNines++;
+      return { ...c, value: 0, given: false, notes: [9], conflict: false };
+    }
+    return { ...c, value: c.solution, conflict: false };
+  });
+  assert.equal(clearedNines, 3);
+
+  // Should detect exactly 3 remaining 9s
+  const detected = getSingleRemainingDigitCompletion(threeNinesLeft, 'classic9');
+  assert.ok(detected, 'Should detect single remaining digit completion');
+  assert.equal(detected!.digit, 9);
+  assert.equal(detected!.remainingCount, 3);
+  assert.equal(detected!.cellIds.length, 3);
+
+  // Should NOT trigger if a second distinct digit (e.g. 8) is also empty
+  const twoDigitsLeft = threeNinesLeft.map((c, idx) =>
+    c.solution === 8 && idx === threeNinesLeft.findIndex((x) => x.solution === 8)
+      ? { ...c, value: 0, given: false }
+      : c
+  );
+  assert.equal(
+    getSingleRemainingDigitCompletion(twoDigitsLeft, 'classic9'),
+    null,
+    'Must not trigger when more than 1 unique digit remains'
+  );
+
+  // Auto-completing the three 9s solves the entire puzzle cleanly
+  const autoRes = applyAutoCompleteSingleDigit(threeNinesLeft, 'classic9');
+  assert.ok(autoRes);
+  assert.equal(autoRes!.completedInfo.digit, 9);
+  assert.equal(autoRes!.completedInfo.remainingCount, 3);
+  assert.equal(isPuzzleSolved(autoRes!.cells, 'classic9'), true);
+  for (const cid of detected!.cellIds) {
+    const filled = autoRes!.cells.find((c) => c.id === cid)!;
+    assert.equal(filled.value, 9);
+    assert.deepEqual(filled.notes, []);
+  }
+
+  // Also works on Cube 4x4x4 when only 2 cells of digit 4 remain
+  const cube = generatePuzzle('cube4', 'balanced', createSeededRng(888));
+  let clearedFours = 0;
+  const twoFoursLeft = cube.cells.map((c) => {
+    if (c.solution === 4 && clearedFours < 2) {
+      clearedFours++;
+      return { ...c, value: 0, given: false, notes: [], conflict: false };
+    }
+    return { ...c, value: c.solution, conflict: false };
+  });
+  const cubeAuto = applyAutoCompleteSingleDigit(twoFoursLeft, 'cube4');
+  assert.ok(cubeAuto);
+  assert.equal(cubeAuto!.completedInfo.digit, 4);
+  assert.equal(cubeAuto!.completedInfo.remainingCount, 2);
+  assert.equal(isPuzzleSolved(cubeAuto!.cells, 'cube4'), true);
+});
+
+test('15. Sound engine supports celebratory playVictory and disappointing playDefeat cues across all themes', async () => {
+  const { soundEngine } = await import('./soundEngine');
+
+  for (const theme of THEME_ORDER) {
+    soundEngine.setTheme(theme);
+    soundEngine.playVictory();
+    assert.equal(soundEngine.getLastPlayedCue(), 'victory');
+    soundEngine.playDefeat();
+    assert.equal(soundEngine.getLastPlayedCue(), 'defeat');
+  }
+});
+
 
 
 

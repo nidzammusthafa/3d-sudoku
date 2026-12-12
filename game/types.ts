@@ -45,6 +45,12 @@ export interface SmartHintExplanation {
   explanation: string;
 }
 
+export interface SingleRemainingDigitInfo {
+  digit: number;
+  remainingCount: number;
+  cellIds: string[];
+}
+
 export interface CellCoord {
   x: number;
   y: number; // 0..3 for cube4, 0 for classic9

@@ -467,69 +467,310 @@ class ProceduralSoundEngine {
     }
   }
 
+  private lastPlayedCue: string | null = null;
+
+  public getLastPlayedCue(): string | null {
+    return this.lastPlayedCue;
+  }
+
   /**
-   * 7. VICTORY FANFARE SOUND
+   * 7. VICTORY FANFARE SOUND (Triumphant celebratory melody + chord swell)
    */
   public playVictory(): void {
+    this.lastPlayedCue = 'victory';
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
 
     if (this.theme === 'normal') {
-      // Warm Marimba & Room Chime Arpeggio
-      const arp = [261.63, 329.63, 392.0, 523.25, 659.25, 783.99];
+      // Warm Grand Marimba & Chime Arpeggio + Lush C-Major-9 Triumph Chord
+      const arp = [261.63, 329.63, 392.0, 493.88, 523.25, 659.25, 783.99];
       arp.forEach((freq, i) => {
-        const t = now + i * 0.085;
+        const t = now + i * 0.075;
+        const osc = ctx.createOscillator();
+        const over = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const overGain = ctx.createGain();
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        over.type = 'triangle';
+        over.frequency.setValueAtTime(freq * 2, t);
+
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.26, t + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+
+        overGain.gain.setValueAtTime(0.07, t);
+        overGain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+
+        osc.connect(gain);
+        over.connect(overGain);
+        gain.connect(this.masterGain!);
+        overGain.connect(this.masterGain!);
+
+        osc.start(t);
+        over.start(t);
+        osc.stop(t + 0.68);
+        over.stop(t + 0.3);
+      });
+
+      // Celebratory resonant chord swell on the finale
+      const chordStart = now + 0.52;
+      const chordFreqs = [130.81, 261.63, 329.63, 392.0, 523.25, 659.25, 1046.5];
+      chordFreqs.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = idx === 0 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(freq, chordStart);
+        const peak = idx === 0 ? 0.22 : idx === chordFreqs.length - 1 ? 0.1 : 0.14;
+        gain.gain.setValueAtTime(0.001, chordStart);
+        gain.gain.linearRampToValueAtTime(peak, chordStart + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.001, chordStart + 1.25);
+        osc.connect(gain);
+        gain.connect(this.masterGain!);
+        osc.start(chordStart);
+        osc.stop(chordStart + 1.3);
+      });
+    } else if (this.theme === 'battle') {
+      // 3-shot Salvo + Heroic Military Brass Fanfare + Triumphant Chord
+      this.triggerGunshot(ctx, now, 0.32);
+      this.triggerGunshot(ctx, now + 0.13, 0.32);
+      this.triggerGunshot(ctx, now + 0.26, 0.38);
+
+      const fanfare = [
+        { freq: 392.0, t: 0.34, dur: 0.14 },
+        { freq: 392.0, t: 0.49, dur: 0.14 },
+        { freq: 523.25, t: 0.64, dur: 0.22 },
+        { freq: 659.25, t: 0.86, dur: 0.22 },
+        { freq: 783.99, t: 1.08, dur: 0.72 },
+      ];
+      fanfare.forEach((note) => {
+        const t = now + note.t;
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        osc1.type = 'sawtooth';
+        osc2.type = 'sawtooth';
+        osc1.frequency.setValueAtTime(note.freq, t);
+        osc2.frequency.setValueAtTime(note.freq * 1.004, t);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(2000, t);
+        filter.frequency.exponentialRampToValueAtTime(1100, t + note.dur);
+
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.16, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + note.dur);
+
+        osc1.connect(filter);
+        osc2.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.masterGain!);
+
+        osc1.start(t);
+        osc2.start(t);
+        osc1.stop(t + note.dur + 0.03);
+        osc2.stop(t + note.dur + 0.03);
+      });
+    } else {
+      // Joyful Fairy Sparkle Cascade & Bright Ta-Da Music-Box Finale
+      const fairy = [
+        { freq: 523.25, t: 0, dur: 0.35 },
+        { freq: 659.25, t: 0.07, dur: 0.35 },
+        { freq: 783.99, t: 0.14, dur: 0.35 },
+        { freq: 1046.5, t: 0.21, dur: 0.45 },
+        { freq: 880.0, t: 0.42, dur: 0.22 },
+        { freq: 987.77, t: 0.56, dur: 0.22 },
+        { freq: 1046.5, t: 0.7, dur: 0.9 },
+        { freq: 1318.5, t: 0.72, dur: 0.9 },
+        { freq: 1567.98, t: 0.74, dur: 0.95 },
+      ];
+      fairy.forEach((n) => {
+        const t = now + n.t;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.25, t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+        osc.frequency.setValueAtTime(n.freq, t);
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.22, t + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + n.dur);
         osc.connect(gain);
         gain.connect(this.masterGain!);
         osc.start(t);
-        osc.stop(t + 0.56);
+        osc.stop(t + n.dur + 0.03);
+      });
+    }
+  }
+
+  /**
+   * 8. DEFEAT / GAME OVER SOUND ("Suara yang mengecewakan" - sad descending trombone / minor droop)
+   */
+  public playDefeat(): void {
+    this.lastPlayedCue = 'defeat';
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+
+    if (this.theme === 'normal') {
+      // Classic disappointing "wah-wah-wah-waaaah" sad muted trombone cadence
+      const notes = [
+        { freq: 293.66, endFreq: 286.0, start: 0.0, dur: 0.32, vibrato: false }, // D4
+        { freq: 277.18, endFreq: 270.0, start: 0.34, dur: 0.32, vibrato: false }, // C#4
+        { freq: 261.63, endFreq: 254.0, start: 0.68, dur: 0.32, vibrato: false }, // C4
+        { freq: 246.94, endFreq: 218.0, start: 1.02, dur: 0.95, vibrato: true }, // B3 drooping down
+      ];
+
+      notes.forEach((n) => {
+        const t = now + n.start;
+        const oscSaw = ctx.createOscillator();
+        const oscTri = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        oscSaw.type = 'sawtooth';
+        oscTri.type = 'triangle';
+        oscSaw.frequency.setValueAtTime(n.freq, t);
+        oscTri.frequency.setValueAtTime(n.freq * 0.5, t);
+
+        if (n.vibrato) {
+          oscSaw.frequency.setValueAtTime(n.freq, t + 0.15);
+          oscSaw.frequency.exponentialRampToValueAtTime(n.endFreq, t + n.dur);
+          oscTri.frequency.setValueAtTime(n.freq * 0.5, t + 0.15);
+          oscTri.frequency.exponentialRampToValueAtTime(n.endFreq * 0.5, t + n.dur);
+
+          // Sad slow vibrato LFO on the final drooping note
+          const lfo = ctx.createOscillator();
+          const lfoGain = ctx.createGain();
+          lfo.type = 'sine';
+          lfo.frequency.setValueAtTime(5.2, t);
+          lfoGain.gain.setValueAtTime(5.5, t);
+          lfo.connect(lfoGain);
+          lfoGain.connect(oscSaw.frequency);
+          lfo.start(t);
+          lfo.stop(t + n.dur + 0.05);
+        } else {
+          oscSaw.frequency.exponentialRampToValueAtTime(n.endFreq, t + n.dur);
+          oscTri.frequency.exponentialRampToValueAtTime(n.endFreq * 0.5, t + n.dur);
+        }
+
+        // Muted brass "wah" filter sweep
+        filter.type = 'lowpass';
+        filter.Q.setValueAtTime(3.2, t);
+        filter.frequency.setValueAtTime(420, t);
+        filter.frequency.linearRampToValueAtTime(1150, t + 0.08);
+        filter.frequency.exponentialRampToValueAtTime(340, t + n.dur);
+
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.24, t + 0.035);
+        gain.gain.setValueAtTime(0.21, t + n.dur * 0.65);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + n.dur);
+
+        oscSaw.connect(filter);
+        oscTri.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.masterGain!);
+
+        oscSaw.start(t);
+        oscTri.start(t);
+        oscSaw.stop(t + n.dur + 0.04);
+        oscTri.stop(t + n.dur + 0.04);
       });
     } else if (this.theme === 'battle') {
-      // 3-shot Salvo + Military Brass Fanfare + Cannon Boom
-      this.triggerGunshot(ctx, now, 0.35);
-      this.triggerGunshot(ctx, now + 0.14, 0.35);
-      this.triggerGunshot(ctx, now + 0.28, 0.42);
+      // Mission-failed power-down sweep + somber descending low brass + radio static
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.createNoiseBuffer(ctx, 0.7);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(900, now);
+      bp.frequency.exponentialRampToValueAtTime(180, now + 0.65);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.14, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+      noise.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(this.masterGain);
+      noise.start(now);
+      noise.stop(now + 0.7);
 
-      const brass = [293.66, 392.0, 493.88, 587.33];
-      brass.forEach((freq, i) => {
-        const t = now + 0.36 + i * 0.1;
+      const notes = [
+        { freq: 196.0, endFreq: 190.0, start: 0.0, dur: 0.34, droop: false }, // G3
+        { freq: 185.0, endFreq: 179.0, start: 0.36, dur: 0.34, droop: false }, // F#3
+        { freq: 174.61, endFreq: 168.0, start: 0.72, dur: 0.34, droop: false }, // F3
+        { freq: 164.81, endFreq: 138.0, start: 1.08, dur: 0.95, droop: true }, // E3 -> drooping
+      ];
+      notes.forEach((n) => {
+        const t = now + n.start;
         const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
         const gain = ctx.createGain();
         osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(freq, t);
-        const filter = ctx.createBiquadFilter();
+        osc.frequency.setValueAtTime(n.freq, t);
+        osc.frequency.exponentialRampToValueAtTime(n.endFreq, t + n.dur);
+
+        if (n.droop) {
+          const lfo = ctx.createOscillator();
+          const lfoGain = ctx.createGain();
+          lfo.frequency.setValueAtTime(4.5, t);
+          lfoGain.gain.setValueAtTime(4.0, t);
+          lfo.connect(lfoGain);
+          lfoGain.connect(osc.frequency);
+          lfo.start(t);
+          lfo.stop(t + n.dur + 0.04);
+        }
+
         filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(1600, t);
-        gain.gain.setValueAtTime(0.2, t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+        filter.frequency.setValueAtTime(750, t);
+        filter.frequency.exponentialRampToValueAtTime(220, t + n.dur);
+
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.28, t + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + n.dur);
+
         osc.connect(filter);
         filter.connect(gain);
         gain.connect(this.masterGain!);
         osc.start(t);
-        osc.stop(t + 0.5);
+        osc.stop(t + n.dur + 0.04);
       });
     } else {
-      // Fairy Sparkle Cascade & Music-Box Chord
-      const fairy = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
-      fairy.forEach((freq, i) => {
-        const t = now + i * 0.07;
+      // Cute disappointed cartoon "wah-wah-wah-waaaah" sad descending wobble
+      const notes = [
+        { freq: 392.0, endFreq: 378.0, start: 0.0, dur: 0.28, wobble: false }, // G4
+        { freq: 369.99, endFreq: 356.0, start: 0.3, dur: 0.28, wobble: false }, // F#4
+        { freq: 349.23, endFreq: 335.0, start: 0.6, dur: 0.28, wobble: false }, // F4
+        { freq: 329.63, endFreq: 268.0, start: 0.9, dur: 0.88, wobble: true }, // E4 -> C4 droop
+      ];
+      notes.forEach((n) => {
+        const t = now + n.start;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.22, t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n.freq, t);
+        osc.frequency.exponentialRampToValueAtTime(n.endFreq, t + n.dur);
+
+        if (n.wobble) {
+          const lfo = ctx.createOscillator();
+          const lfoGain = ctx.createGain();
+          lfo.frequency.setValueAtTime(6.0, t);
+          lfoGain.gain.setValueAtTime(7.5, t);
+          lfo.connect(lfoGain);
+          lfoGain.connect(osc.frequency);
+          lfo.start(t);
+          lfo.stop(t + n.dur + 0.04);
+        }
+
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.28, t + 0.025);
+        gain.gain.setValueAtTime(0.22, t + n.dur * 0.6);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + n.dur);
+
         osc.connect(gain);
         gain.connect(this.masterGain!);
         osc.start(t);
-        osc.stop(t + 0.52);
+        osc.stop(t + n.dur + 0.04);
       });
     }
   }
